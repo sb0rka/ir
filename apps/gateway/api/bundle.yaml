@@ -888,6 +888,55 @@ paths:
         - agentBearer: []
         - bearerAuth: []
           configurationToken: []
+  /api/v1/sources/{source}/indices:
+    get:
+      tags:
+        - sources
+      summary: List indexes a project source can read
+      description: >
+        Returns concrete indexes, aliases and data streams the project
+        credentials can name. A pattern those credentials cannot expand is
+        omitted, and the pattern stored for the project is still returned in
+        selected so it can be kept or replaced by hand. Agent credentials cannot
+        call this operation. The source is never asked to change an index.
+      operationId: listSourceIndices
+      parameters:
+        - name: source
+          in: path
+          required: true
+          description: Registered source code.
+          schema:
+            type: string
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '200':
+          description: Indexes visible to the project credentials.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceIndexList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+        - agentBearer: []
+        - bearerAuth: []
+          configurationToken: []
 components:
   securitySchemes:
     agentBearer:
@@ -2627,6 +2676,7 @@ components:
         - account_userinfo
         - evidence_payload
         - evidence_file
+        - index_selection
     Source:
       type: object
       description: External security product registered in the Gateway.
@@ -2670,6 +2720,37 @@ components:
           description: Operations implemented by this source.
           items:
             $ref: '#/components/schemas/Capability'
+    SourceIndex:
+      type: object
+      description: One index, alias, or data stream the project credentials can name.
+      required:
+        - name
+        - kind
+      properties:
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+            - index
+            - alias
+            - data_stream
+    SourceIndexList:
+      type: object
+      required:
+        - items
+        - selected
+      properties:
+        items:
+          type: array
+          maxItems: 1000
+          items:
+            $ref: '#/components/schemas/SourceIndex'
+        selected:
+          type: string
+          description: >-
+            Index pattern currently stored for the project. Empty when the
+            source has no index scope.
   parameters:
     ProjectId:
       name: X-Project-ID

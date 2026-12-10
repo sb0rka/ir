@@ -107,7 +107,7 @@ export function ConfigurationEditor({ projectId, canWrite, canProbe }: { project
         <Button size="sm" disabled={busy || !metadata || !canWrite} onClick={() => { void save() }}>{busy ? 'Загрузка…' : 'Сохранить JSON'}</Button>
       </div>
     </section>
-    {metadata && <SourceStatusPanel names={sourceNames} sources={sources} loading={sourcesLoading} error={sourcesError} canRefresh={canProbe && !busy} onRefresh={() => setSourceReload((value) => value + 1)} />}
+    {metadata && <SourceStatusPanel names={sourceNames} sources={sources} loading={sourcesLoading} error={sourcesError} canRefresh={canProbe && !busy} onRefresh={() => setSourceReload((value) => value + 1)} projectId={projectId} configuration={text} canEdit={canWrite && !busy} onConfiguration={(value) => { setText(value); setSaved(false) }} />}
     <AgentAccessPanel projectId={projectId} canWrite={canWrite} />
   </div>
 }

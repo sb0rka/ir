@@ -58,6 +58,7 @@ const (
 	CapabilityEvidenceFile     Capability = "evidence_file"
 	CapabilityEvidencePayload  Capability = "evidence_payload"
 	CapabilityFindings         Capability = "findings"
+	CapabilityIndexSelection   Capability = "index_selection"
 	CapabilityResponseCatalog  Capability = "response_catalog"
 	CapabilitySessions         Capability = "sessions"
 )
@@ -80,6 +81,8 @@ func (e Capability) Valid() bool {
 	case CapabilityEvidencePayload:
 		return true
 	case CapabilityFindings:
+		return true
+	case CapabilityIndexSelection:
 		return true
 	case CapabilityResponseCatalog:
 		return true
@@ -453,6 +456,27 @@ func (e SourceStatus) Valid() bool {
 	case SourceStatusOffline:
 		return true
 	case SourceStatusOnline:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SourceIndexKind.
+const (
+	Alias      SourceIndexKind = "alias"
+	DataStream SourceIndexKind = "data_stream"
+	Index      SourceIndexKind = "index"
+)
+
+// Valid indicates whether the value is a known member of the SourceIndexKind enum.
+func (e SourceIndexKind) Valid() bool {
+	switch e {
+	case Alias:
+		return true
+	case DataStream:
+		return true
+	case Index:
 		return true
 	default:
 		return false
@@ -1386,6 +1410,23 @@ type SourceEventFields struct {
 	SourceName     string               `json:"source_name"`
 }
 
+// SourceIndex One index, alias, or data stream the project credentials can name.
+type SourceIndex struct {
+	Kind SourceIndexKind `json:"kind"`
+	Name string          `json:"name"`
+}
+
+// SourceIndexKind defines model for SourceIndex.Kind.
+type SourceIndexKind string
+
+// SourceIndexList defines model for SourceIndexList.
+type SourceIndexList struct {
+	Items []SourceIndex `json:"items"`
+
+	// Selected Index pattern currently stored for the project. Empty when the source has no index scope.
+	Selected string `json:"selected"`
+}
+
 // SourceObjectRef Stable source-owned object identity plus the bounded time window needed to resolve it again.
 type SourceObjectRef struct {
 	// ExternalId Identifier assigned by the source. The time window is not part of identity.
@@ -1603,6 +1644,12 @@ type GetFindingParams struct {
 // GetFindingParamsKind defines parameters for GetFinding.
 type GetFindingParamsKind string
 
+// ListSourceIndicesParams defines parameters for ListSourceIndices.
+type ListSourceIndicesParams struct {
+	// XProjectID Selected Sb0rka project. Must match the project agent key or both delegated JWTs.
+	XProjectID ProjectId `json:"X-Project-ID"`
+}
+
 // GetSessionParams defines parameters for GetSession.
 type GetSessionParams struct {
 	SourceInstance string    `form:"source_instance" json:"source_instance"`
@@ -1693,6 +1740,9 @@ type ServerInterface interface {
 	// GetFinding Resolve one source-native finding
 	// (GET /api/v1/sources/{source}/findings/{kind}/{external_id})
 	GetFinding(w http.ResponseWriter, r *http.Request, source string, kind GetFindingParamsKind, externalId string, params GetFindingParams)
+	// ListSourceIndices List indexes a project source can read
+	// (GET /api/v1/sources/{source}/indices)
+	ListSourceIndices(w http.ResponseWriter, r *http.Request, source string, params ListSourceIndicesParams)
 	// GetSession Resolve one source-native network session
 	// (GET /api/v1/sources/{source}/sessions/{external_id})
 	GetSession(w http.ResponseWriter, r *http.Request, source string, externalId string, params GetSessionParams)
@@ -2637,6 +2687,60 @@ func (siw *ServerInterfaceWrapper) GetFinding(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// ListSourceIndices operation middleware
+func (siw *ServerInterfaceWrapper) ListSourceIndices(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "source" -------------
+	var source string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "source", r.PathValue("source"), &source, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListSourceIndicesParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-Project-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Project-ID")]; found {
+		var XProjectID ProjectId
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Project-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Project-ID", valueList[0], &XProjectID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Project-ID", Err: err})
+			return
+		}
+
+		params.XProjectID = XProjectID
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Project-ID is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Project-ID", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSourceIndices(w, r, source, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSession operation middleware
 func (siw *ServerInterfaceWrapper) GetSession(w http.ResponseWriter, r *http.Request) {
 
@@ -2907,6 +3011,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/sessions/search", wrapper.SearchSessions)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/sources/{source}/sessions/{external_id}", wrapper.GetSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/sources", wrapper.ListSources)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/sources/{source}/indices", wrapper.ListSourceIndices)
 
 	return m
 }

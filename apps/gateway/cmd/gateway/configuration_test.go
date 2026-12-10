@@ -14,6 +14,7 @@ import (
 	gatewayproxy "github.com/sb0rka/ir/apps/gateway/internal/proxy"
 	"github.com/sb0rka/ir/apps/gateway/internal/registry"
 	"github.com/sb0rka/ir/apps/gateway/internal/service"
+	"github.com/sb0rka/ir/apps/gateway/internal/sources"
 	"github.com/sb0rka/ir/packages/common"
 	"github.com/sb0rka/ir/packages/common/irconfig"
 )
@@ -62,7 +63,11 @@ func TestJSONConfigurationReachesVendorOnlyAsSelectedCookie(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(reg, commonSecretResolver{client: client}, time.Second, time.Second)
+	catalog, err := sources.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := service.New(reg, commonSecretResolver{client: client, catalog: catalog}, time.Second, time.Second)
 	ctx := common.WithConfigurationSnapshot(context.Background())
 	available := svc.AvailableSources(ctx, service.ProjectAccess{ProjectID: "aabbccddee", Bearer: "api-read-token"})
 	if len(available) != 1 || available[0] != "pt-maxpatrol-siem" || vendorCalls.Load() != 0 {

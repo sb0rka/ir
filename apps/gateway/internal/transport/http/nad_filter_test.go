@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sb0rka/ir/apps/gateway/internal/adapters/proxy/ptnad"
+	"github.com/sb0rka/ir/apps/gateway/internal/capability"
 	"github.com/sb0rka/ir/apps/gateway/internal/config"
 	"github.com/sb0rka/ir/apps/gateway/internal/registry"
 	"github.com/sb0rka/ir/apps/gateway/internal/service"
@@ -18,8 +19,8 @@ import (
 
 type nadFilterSecrets struct{}
 
-func (nadFilterSecrets) Resolve(context.Context, string, string, ...string) (map[string]string, error) {
-	return map[string]string{ptnad.CredentialSecretName: "csrftoken=test; sessionid=test"}, nil
+func (nadFilterSecrets) Resolve(context.Context, string, string, ...string) (map[string]capability.Access, error) {
+	return map[string]capability.Access{ptnad.CredentialSecretName: {Cookie: "csrftoken=test; sessionid=test"}}, nil
 }
 
 func TestInvalidNADFilterReturnsClientErrorBeforeVendorCall(t *testing.T) {

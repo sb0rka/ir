@@ -19,6 +19,7 @@ import (
 	"github.com/sb0rka/ir/apps/gateway/internal/domain"
 	"github.com/sb0rka/ir/apps/gateway/internal/registry"
 	"github.com/sb0rka/ir/apps/gateway/internal/service"
+	"github.com/sb0rka/ir/apps/gateway/internal/sources"
 )
 
 type deadlineRecorder struct {
@@ -49,11 +50,11 @@ func TestEvidenceHTTPUsesExportWriteDeadline(t *testing.T) {
 
 type exportSecrets map[string]bool
 
-func (secrets exportSecrets) Resolve(_ context.Context, _ string, project string, _ ...string) (map[string]string, error) {
+func (secrets exportSecrets) Resolve(_ context.Context, _ string, project string, _ ...string) (map[string]capability.Access, error) {
 	if !secrets[project] {
 		return nil, errors.New("project credentials unavailable")
 	}
-	return map[string]string{"cookie": "test"}, nil
+	return map[string]capability.Access{"cookie": {Cookie: "test"}}, nil
 }
 
 type exportProvider struct {
@@ -86,7 +87,7 @@ func exportHTTP(t *testing.T, p *exportProvider) (http.Handler, exportSecrets) {
 		t.Fatal(err)
 	}
 	secrets := exportSecrets{"aabbccddee": true, "1122334455": true}
-	cfg := config.Config{Sources: map[string]config.SourceConfig{"nad": {StoreIDs: []string{"23"}}}}
+	cfg := config.Config{Sources: map[string]sources.ConfiguredSource{"nad": {InstanceIDs: []string{"23"}}}}
 	handler := apiHandler(newGatewayServer(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), service.New(reg, secrets, time.Second, time.Second)))
 	return handler, secrets
 }

@@ -21,7 +21,14 @@ const (
 	CapabilityAccountUserinfo  Capability = "account_userinfo"
 	CapabilityEvidencePayload  Capability = "evidence_payload"
 	CapabilityEvidenceFile     Capability = "evidence_file"
+	CapabilityIndexSelection   Capability = "index_selection"
 )
+
+// SourceIndex is one concrete index, alias, or data stream a project may query.
+type SourceIndex struct {
+	Name string
+	Kind string
+}
 
 type Source struct {
 	Code         string

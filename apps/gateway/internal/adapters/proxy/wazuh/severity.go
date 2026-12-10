@@ -69,8 +69,8 @@ func hasGroup(groups []string, wanted string) bool {
 	return false
 }
 
-func parseOccurredAt(source alertSource) (time.Time, error) {
-	candidates := []string{source.Timestamp, source.AtTimestamp}
+func parseOccurredAt(doc document) (time.Time, error) {
+	candidates := []string{doc.str("timestamp"), doc.str("@timestamp")}
 	layouts := []string{
 		time.RFC3339Nano,
 		time.RFC3339,
@@ -100,12 +100,6 @@ var sensitiveAssignment = regexp.MustCompile(`(?i)\b(password|passwd|pwd|cookie|
 var sensitiveArgument = regexp.MustCompile(`(?i)(--?(?:password|passwd|pwd|token)\s+)("[^"]*"|'[^']*'|\S+)`)
 var urlUserinfo = regexp.MustCompile(`(?i)(https?://)[^/@\s]+@`)
 
-func ruleLevel(level *int) int {
-	if level == nil {
-		return -1
-	}
-	return *level
-}
 func sensitiveURLQuery(value string) bool {
 	parsed, err := url.Parse(value)
 	if err != nil {

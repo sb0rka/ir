@@ -23,6 +23,7 @@ type Provider struct {
 	ResponseCatalog  capability.ResponseCatalog
 	AccountUserinfo  capability.AccountUserinfoSource
 	Prober           capability.SourceProber
+	Indices          capability.IndexCatalog
 }
 
 type Registry struct {
@@ -146,6 +147,10 @@ func validateCapabilities(provider Provider) error {
 		case domain.CapabilityAccountUserinfo:
 			if provider.AccountUserinfo == nil {
 				return fmt.Errorf("account userinfo capability has no implementation")
+			}
+		case domain.CapabilityIndexSelection:
+			if provider.Indices == nil {
+				return fmt.Errorf("index selection capability has no implementation")
 			}
 		default:
 			return fmt.Errorf("unknown capability %q", item)

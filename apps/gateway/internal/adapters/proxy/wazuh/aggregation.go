@@ -41,7 +41,7 @@ func (provider *Provider) AggregateEvents(ctx context.Context, access capability
 	groupIndex := map[string]int{}
 	for i, field := range request.GroupBy {
 		spec, ok := lookupField(field)
-		if !ok {
+		if !ok || !spec.groupable() {
 			return page, sourceRequestError("invalid_source_request", "group_by contains an unsupported field")
 		}
 		if _, exists := groupIndex[field]; exists {
@@ -110,7 +110,11 @@ func (provider *Provider) AggregateEvents(ctx context.Context, access capability
 		}
 		return 0
 	}
-	pit, err := provider.client.openPIT(ctx, access)
+	scope, err := indexScope(access)
+	if err != nil {
+		return page, err
+	}
+	pit, err := provider.client.openPIT(ctx, access, scope)
 	if err != nil {
 		return page, err
 	}
@@ -125,7 +129,7 @@ func (provider *Provider) AggregateEvents(ctx context.Context, access capability
 		if after != nil {
 			composite["after"] = after
 		}
-		response, err := provider.client.search(ctx, access, searchRequest{Size: 0, PIT: &pointInTime{ID: pit, KeepAlive: pitKeepAlive}, Query: query, Source: sourceFilter{Includes: []string{"id"}}, Aggregations: map[string]any{"groups": map[string]any{"composite": composite}}})
+		response, err := provider.client.search(ctx, access, searchRequest{Size: 0, PIT: &pointInTime{ID: pit, KeepAlive: pitKeepAlive}, Query: query, Source: sourceFilter{Includes: []string{"id"}}, Aggregations: map[string]any{"groups": map[string]any{"composite": composite}}}, scope)
 		if err != nil {
 			return capability.EventGroupPage{}, err
 		}

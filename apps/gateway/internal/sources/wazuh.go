@@ -14,8 +14,9 @@ import (
 )
 
 func wazuhDefinition() Definition {
-	return Definition{Code: wazuh.SourceCode, CredentialSelector: wazuh.CredentialSelector, Load: loadWazuh, DecodeCredentials: wazuhCredentials}
+	return Definition{Code: wazuh.SourceCode, CredentialSelector: wazuh.CredentialSelector, Load: loadWazuh, DecodeAccess: wazuhAccess}
 }
+
 func loadWazuh(defaultTimeout time.Duration) (ConfiguredSource, bool, error) {
 	baseURL := coreconfig.GetStringEnv("SOURCE_WAZUH_BASE_URL", "")
 	if baseURL == "" {
@@ -35,22 +36,33 @@ func loadWazuh(defaultTimeout time.Duration) (ConfiguredSource, bool, error) {
 	if err != nil {
 		return ConfiguredSource{}, false, err
 	}
-	settings := wazuh.ClientConfig{HTTP: gatewayproxy.HTTPClientConfig{BaseURL: baseURL, Timeout: timeout, TLSCAFile: coreconfig.GetStringEnv("SOURCE_WAZUH_TLS_CA_FILE", ""), SkipTLSVerify: skip}, IndexPattern: coreconfig.GetStringEnv("SOURCE_WAZUH_INDEX_PATTERN", "wazuh-alerts-*"), DocumentIDField: coreconfig.GetStringEnv("SOURCE_WAZUH_DOCUMENT_ID_FIELD", "_id")}
-	// Validate settings at startup without making a vendor call or loading credentials.
-	if err := wazuh.ValidateIndexSettings(settings.IndexPattern, settings.DocumentIDField); err != nil {
-		return ConfiguredSource{}, false, err
-	}
-	return ConfiguredSource{Code: wazuh.SourceCode, Fingerprint: settingsFingerprint(settings.HTTP, settings.IndexPattern, settings.DocumentIDField), Build: func(options BuildOptions) (registry.Provider, error) {
+	settings := wazuh.ClientConfig{HTTP: gatewayproxy.HTTPClientConfig{BaseURL: baseURL, Timeout: timeout, TLSCAFile: coreconfig.GetStringEnv("SOURCE_WAZUH_TLS_CA_FILE", ""), SkipTLSVerify: skip}}
+	return ConfiguredSource{Code: wazuh.SourceCode, Fingerprint: settingsFingerprint(settings.HTTP), Build: func(options BuildOptions) (registry.Provider, error) {
 		cfg := settings
 		cfg.HTTP.SkipTLSVerify = cfg.HTTP.SkipTLSVerify || options.SkipTLSVerify
 		return wazuh.NewProvider(cfg)
 	}}, true, nil
 }
-func wazuhCredentials(fields map[string]string) (capability.Access, error) {
+
+func wazuhAccess(fields map[string]string) (capability.Access, error) {
 	username, userOK := fields["username"]
 	password, passOK := fields["password"]
 	if !userOK || !passOK || username == "" || password == "" || strings.Contains(username, ":") || strings.IndexFunc(username, unicode.IsControl) >= 0 || strings.IndexFunc(password, unicode.IsControl) >= 0 {
 		return capability.Access{}, errors.New("Wazuh credentials are incomplete or invalid")
 	}
-	return capability.Access{Basic: &capability.BasicCredentials{Username: username, Password: password}}, nil
+	pattern := strings.TrimSpace(fields["index"])
+	if pattern == "" {
+		pattern = wazuh.DefaultIndexPattern
+	}
+	documentID := strings.TrimSpace(fields["document_id_field"])
+	if documentID == "" {
+		documentID = wazuh.DefaultDocumentIDField
+	}
+	if err := wazuh.ValidateIndexSettings(pattern, documentID); err != nil {
+		return capability.Access{}, err
+	}
+	return capability.Access{
+		Basic: &capability.BasicCredentials{Username: username, Password: password},
+		Index: &capability.IndexScope{Pattern: pattern, DocumentIDField: documentID},
+	}, nil
 }

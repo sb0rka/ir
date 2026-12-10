@@ -364,12 +364,7 @@ func (node *predicateNode) toQuery() (map[string]any, error) {
 	case node.Op == "is_not_null":
 		return map[string]any{"exists": map[string]any{"field": spec.Path}}, nil
 	case node.Op == "contains":
-		if spec.Type != fieldKeyword || len(node.Value) == 0 || len(node.Value) > 256 {
-			return nil, &RequestError{Operation: "event search", Message: "contains is not supported for this field"}
-		}
-		clause := map[string]any{"value": "*" + escapeWildcard(node.Value) + "*", "case_insensitive": true}
-		query := map[string]any{"wildcard": map[string]any{spec.Path: clause}}
-		return query, nil
+		return containsQuery(spec, node.Value)
 	case node.Op == "in":
 		return termsQuery(spec, node.Values)
 	case node.Op == "=":
@@ -398,12 +393,7 @@ func (node *predicateNode) toQuery() (map[string]any, error) {
 }
 
 func termQuery(spec fieldSpec, value string, negate bool) (map[string]any, error) {
-
-	body := map[string]any{"value": value}
-	if spec.CaseInsensitive {
-		body["case_insensitive"] = true
-	}
-	query := map[string]any{"term": map[string]any{spec.Path: body}}
+	query := exactQuery(spec, coerceRangeValue(spec, value))
 	if negate {
 		return map[string]any{"bool": map[string]any{"must_not": []any{query}}}, nil
 	}
@@ -414,7 +404,13 @@ func termsQuery(spec fieldSpec, values []string) (map[string]any, error) {
 	if len(values) == 0 {
 		return nil, &RequestError{Operation: "event search", Message: "filter in-list is empty"}
 	}
-
+	if spec.Type == fieldText {
+		should := make([]any, 0, len(values))
+		for _, value := range values {
+			should = append(should, exactQuery(spec, value))
+		}
+		return map[string]any{"bool": map[string]any{"should": should, "minimum_should_match": 1}}, nil
+	}
 	query := map[string]any{"terms": map[string]any{spec.Path: values}}
 	return query, nil
 }

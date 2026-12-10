@@ -14,7 +14,7 @@ type Definition struct {
 	Code               string
 	CredentialSelector string
 	Load               func(defaultTimeout time.Duration) (ConfiguredSource, bool, error)
-	DecodeCredentials  func(fields map[string]string) (capability.Access, error)
+	DecodeAccess       func(fields map[string]string) (capability.Access, error)
 }
 
 type BuildOptions struct {
@@ -49,7 +49,7 @@ func New(definitions ...Definition) (*Catalog, error) {
 		if strings.TrimSpace(definition.Code) == "" || definition.Code != strings.TrimSpace(definition.Code) {
 			return nil, fmt.Errorf("source code must be nonempty and have no surrounding whitespace")
 		}
-		if strings.TrimSpace(definition.CredentialSelector) == "" || definition.Load == nil || definition.DecodeCredentials == nil {
+		if strings.TrimSpace(definition.CredentialSelector) == "" || definition.Load == nil || definition.DecodeAccess == nil {
 			return nil, fmt.Errorf("source %s requires a credential selector, loader and credentials decoder", definition.Code)
 		}
 		if _, exists := catalog.byCode[definition.Code]; exists {
@@ -118,7 +118,7 @@ func (catalog *Catalog) ResolveCredentials(configuration map[string]map[string]s
 		if !exists {
 			return nil, fmt.Errorf("unknown configuration credential selector")
 		}
-		cookie, err := definition.DecodeCredentials(configuration[definition.Code])
+		cookie, err := definition.DecodeAccess(configuration[definition.Code])
 		if err != nil {
 			return nil, err
 		}

@@ -16,11 +16,11 @@ type aggregationSecrets struct {
 	calls atomic.Int32
 }
 
-func (secrets *aggregationSecrets) Resolve(_ context.Context, _, _ string, names ...string) (map[string]string, error) {
+func (secrets *aggregationSecrets) Resolve(_ context.Context, _, _ string, names ...string) (map[string]capability.Access, error) {
 	secrets.calls.Add(1)
-	values := make(map[string]string, len(names))
+	values := make(map[string]capability.Access, len(names))
 	for _, name := range names {
-		values[name] = "cookie=value"
+		values[name] = capability.Access{Cookie: "cookie=value"}
 	}
 	return values, nil
 }
