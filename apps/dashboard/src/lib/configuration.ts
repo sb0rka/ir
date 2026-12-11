@@ -58,3 +58,30 @@ export function parseConfiguration(text: string): Record<string, Record<string, 
   if (new TextEncoder().encode(text).length - whitespaceBytes > MAX_CONFIGURATION_BYTES) throw new Error('JSON-конфигурация превышает 64 КиБ')
   return sources
 }
+
+/** Replace one string field on a named source. An empty value removes the field so the server default applies. */
+export function setSourceField(text: string, source: string, key: string, value: string): string {
+  if (key === '' || key === 'name') throw new Error('Нельзя менять имя источника')
+  const known = parseConfiguration(text)
+  if (!Object.hasOwn(known, source)) throw new Error('Источник не найден в JSON')
+  const items: unknown = JSON.parse(text)
+  if (!Array.isArray(items)) throw new Error('Введите JSON-массив источников: [{"name":"источник","ключ":"значение"}]')
+  let found = false
+  const next = items.map((item: unknown) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) throw new Error('Каждый источник должен быть JSON-объектом')
+    const record = item as Record<string, unknown>
+    if (record.name !== source) return record
+    found = true
+    const copy = Object.create(null) as Record<string, string>
+    for (const field of Object.keys(record)) {
+      if (field === key) continue
+      const fieldValue = record[field]
+      if (typeof fieldValue !== 'string') throw new Error('Ключи и значения JSON должны быть строками')
+      copy[field] = fieldValue
+    }
+    if (value !== '') copy[key] = value
+    return copy
+  })
+  if (!found) throw new Error('Источник не найден в JSON')
+  return JSON.stringify(next, null, 2)
+}

@@ -5,21 +5,44 @@ import (
 	"time"
 
 	"github.com/sb0rka/ir/apps/gateway/internal/config"
+	"github.com/sb0rka/ir/apps/gateway/internal/sources"
 )
 
 func TestRegistryUsesConfiguredBackendsWithoutProjectMapping(t *testing.T) {
-	empty, err := buildRegistry(config.Config{})
-	if err != nil || len(empty.Sources()) != 0 {
-		t.Fatal("empty configuration did not produce empty registry", err)
+	for _, name := range []string{
+		"SOURCE_PT_MAXPATROL_SIEM_BASE_URL",
+		"SOURCE_PT_MAXPATROL_SIEM_INCIDENTS_BASE_URL",
+		"SOURCE_PT_NAD_BASE_URL",
+		"SOURCE_PT_NAD_STORE_IDS",
+		"SOURCE_WAZUH_BASE_URL",
+	} {
+		t.Setenv(name, "")
 	}
-	configured, err := buildRegistry(config.Config{Sources: map[string]config.SourceConfig{
-		config.PTMaxPatrolSIEM: {BaseURL: "https://siem.example", IncidentsBaseURL: "https://incidents.example", Timeout: time.Second},
-		config.PTNAD:           {BaseURL: "https://nad.example", StoreIDs: []string{"19"}, Timeout: time.Second},
-	}})
+	catalog, err := sources.Default()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(configured.Sources()) != 2 {
+	emptySources, err := catalog.Load(time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, err := buildRegistry(catalog, config.Config{Sources: emptySources})
+	if err != nil || len(empty.Sources()) != 0 {
+		t.Fatal("empty configuration did not produce empty registry", err)
+	}
+	t.Setenv("SOURCE_PT_MAXPATROL_SIEM_BASE_URL", "https://siem.example")
+	t.Setenv("SOURCE_PT_MAXPATROL_SIEM_INCIDENTS_BASE_URL", "https://incidents.example")
+	t.Setenv("SOURCE_PT_NAD_BASE_URL", "https://nad.example")
+	t.Setenv("SOURCE_PT_NAD_STORE_IDS", "19")
+	configured, err := catalog.Load(time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := buildRegistry(catalog, config.Config{Sources: configured})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(registry.Sources()) != 2 {
 		t.Fatal("configured backends were not registered")
 	}
 }

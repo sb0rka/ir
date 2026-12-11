@@ -61,6 +61,7 @@ const (
 	CapabilityEvidenceFile     Capability = "evidence_file"
 	CapabilityEvidencePayload  Capability = "evidence_payload"
 	CapabilityFindings         Capability = "findings"
+	CapabilityIndexSelection   Capability = "index_selection"
 	CapabilityResponseCatalog  Capability = "response_catalog"
 	CapabilitySessions         Capability = "sessions"
 )
@@ -83,6 +84,8 @@ func (e Capability) Valid() bool {
 	case CapabilityEvidencePayload:
 		return true
 	case CapabilityFindings:
+		return true
+	case CapabilityIndexSelection:
 		return true
 	case CapabilityResponseCatalog:
 		return true
@@ -456,6 +459,27 @@ func (e SourceStatus) Valid() bool {
 	case SourceStatusOffline:
 		return true
 	case SourceStatusOnline:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SourceIndexKind.
+const (
+	Alias      SourceIndexKind = "alias"
+	DataStream SourceIndexKind = "data_stream"
+	Index      SourceIndexKind = "index"
+)
+
+// Valid indicates whether the value is a known member of the SourceIndexKind enum.
+func (e SourceIndexKind) Valid() bool {
+	switch e {
+	case Alias:
+		return true
+	case DataStream:
+		return true
+	case Index:
 		return true
 	default:
 		return false
@@ -1389,6 +1413,23 @@ type SourceEventFields struct {
 	SourceName     string               `json:"source_name"`
 }
 
+// SourceIndex One index, alias, or data stream the project credentials can name.
+type SourceIndex struct {
+	Kind SourceIndexKind `json:"kind"`
+	Name string          `json:"name"`
+}
+
+// SourceIndexKind defines model for SourceIndex.Kind.
+type SourceIndexKind string
+
+// SourceIndexList defines model for SourceIndexList.
+type SourceIndexList struct {
+	Items []SourceIndex `json:"items"`
+
+	// Selected Index pattern currently stored for the project. Empty when the source has no index scope.
+	Selected string `json:"selected"`
+}
+
 // SourceObjectRef Stable source-owned object identity plus the bounded time window needed to resolve it again.
 type SourceObjectRef struct {
 	// ExternalId Identifier assigned by the source. The time window is not part of identity.
@@ -1605,6 +1646,12 @@ type GetFindingParams struct {
 
 // GetFindingParamsKind defines parameters for GetFinding.
 type GetFindingParamsKind string
+
+// ListSourceIndicesParams defines parameters for ListSourceIndices.
+type ListSourceIndicesParams struct {
+	// XProjectID Selected Sb0rka project. Must match the project agent key or both delegated JWTs.
+	XProjectID ProjectId `json:"X-Project-ID"`
+}
 
 // GetSessionParams defines parameters for GetSession.
 type GetSessionParams struct {
@@ -1890,6 +1937,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /api/v1/sources/{source}/findings/{kind}/{external_id} (the `GetFinding` operationId).
 	GetFinding(ctx context.Context, source string, kind GetFindingParamsKind, externalId string, params *GetFindingParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListSourceIndices List indexes a project source can read
+	//
+	// Returns concrete indexes, aliases and data streams the project credentials can name. A pattern those credentials cannot expand is omitted, and the pattern stored for the project is still returned in selected so it can be kept or replaced by hand. Agent credentials cannot call this operation. The source is never asked to change an index.
+	//
+	// Corresponds with GET /api/v1/sources/{source}/indices (the `ListSourceIndices` operationId).
+	ListSourceIndices(ctx context.Context, source string, params *ListSourceIndicesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSession Resolve one source-native network session
 	//
@@ -2331,6 +2385,23 @@ func (c *Client) ListResponseActions(ctx context.Context, source string, externa
 // Corresponds with GET /api/v1/sources/{source}/findings/{kind}/{external_id} (the `GetFinding` operationId).
 func (c *Client) GetFinding(ctx context.Context, source string, kind GetFindingParamsKind, externalId string, params *GetFindingParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetFindingRequest(c.Server, source, kind, externalId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListSourceIndices List indexes a project source can read
+//
+// Returns concrete indexes, aliases and data streams the project credentials can name. A pattern those credentials cannot expand is omitted, and the pattern stored for the project is still returned in selected so it can be kept or replaced by hand. Agent credentials cannot call this operation. The source is never asked to change an index.
+//
+// Corresponds with GET /api/v1/sources/{source}/indices (the `ListSourceIndices` operationId).
+func (c *Client) ListSourceIndices(ctx context.Context, source string, params *ListSourceIndicesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListSourceIndicesRequest(c.Server, source, params)
 	if err != nil {
 		return nil, err
 	}
@@ -3355,6 +3426,53 @@ func NewGetFindingRequest(server string, source string, kind GetFindingParamsKin
 	return req, nil
 }
 
+// NewListSourceIndicesRequest constructs an http.Request for the ListSourceIndices method
+func NewListSourceIndicesRequest(server string, source string, params *ListSourceIndicesParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "source", source, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/sources/%s/indices", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-Project-ID", params.XProjectID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Project-ID", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewGetSessionRequest constructs an http.Request for the GetSession method
 func NewGetSessionRequest(server string, source string, externalId string, params *GetSessionParams) (*http.Request, error) {
 	var err error
@@ -3735,6 +3853,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /api/v1/sources/{source}/findings/{kind}/{external_id} (the `GetFinding` operationId).
 	GetFindingWithResponse(ctx context.Context, source string, kind GetFindingParamsKind, externalId string, params *GetFindingParams, reqEditors ...RequestEditorFn) (*GetFindingClientResponse, error)
+
+	// ListSourceIndicesWithResponse List indexes a project source can read
+	//
+	// Returns concrete indexes, aliases and data streams the project credentials can name. A pattern those credentials cannot expand is omitted, and the pattern stored for the project is still returned in selected so it can be kept or replaced by hand. Agent credentials cannot call this operation. The source is never asked to change an index.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/sources/{source}/indices (the `ListSourceIndices` operationId).
+	ListSourceIndicesWithResponse(ctx context.Context, source string, params *ListSourceIndicesParams, reqEditors ...RequestEditorFn) (*ListSourceIndicesClientResponse, error)
 
 	// GetSessionWithResponse Resolve one source-native network session
 	//
@@ -5316,6 +5443,110 @@ func (r GetFindingClientResponse) ContentType() string {
 	return ""
 }
 
+type ListSourceIndicesClientResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SourceIndexList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ValidationError
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *BadGateway
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ServiceUnavailable
+	// JSON504 the response for an HTTP 504 `application/json` response
+	JSON504 *GatewayTimeout
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *ErrorResponse
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListSourceIndicesClientResponse) GetJSON200() *SourceIndexList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListSourceIndicesClientResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListSourceIndicesClientResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListSourceIndicesClientResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r ListSourceIndicesClientResponse) GetJSON422() *ValidationError {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r ListSourceIndicesClientResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r ListSourceIndicesClientResponse) GetJSON502() *BadGateway {
+	return r.JSON502
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListSourceIndicesClientResponse) GetJSON503() *ServiceUnavailable {
+	return r.JSON503
+}
+
+// GetJSON504 returns the response for an HTTP 504 `application/json` response
+func (r ListSourceIndicesClientResponse) GetJSON504() *GatewayTimeout {
+	return r.JSON504
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListSourceIndicesClientResponse) GetJSONDefault() *ErrorResponse {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListSourceIndicesClientResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListSourceIndicesClientResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListSourceIndicesClientResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListSourceIndicesClientResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetSessionClientResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -5831,6 +6062,21 @@ func (c *ClientWithResponses) GetFindingWithResponse(ctx context.Context, source
 		return nil, err
 	}
 	return ParseGetFindingClientResponse(rsp)
+}
+
+// ListSourceIndicesWithResponse List indexes a project source can read
+//
+// Returns concrete indexes, aliases and data streams the project credentials can name. A pattern those credentials cannot expand is omitted, and the pattern stored for the project is still returned in selected so it can be kept or replaced by hand. Agent credentials cannot call this operation. The source is never asked to change an index.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/sources/{source}/indices (the `ListSourceIndices` operationId).
+func (c *ClientWithResponses) ListSourceIndicesWithResponse(ctx context.Context, source string, params *ListSourceIndicesParams, reqEditors ...RequestEditorFn) (*ListSourceIndicesClientResponse, error) {
+	rsp, err := c.ListSourceIndices(ctx, source, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListSourceIndicesClientResponse(rsp)
 }
 
 // GetSessionWithResponse Resolve one source-native network session
@@ -7157,6 +7403,95 @@ func ParseGetFindingClientResponse(rsp *http.Response) (*GetFindingClientRespons
 			return nil, err
 		}
 		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 504:
+		var dest GatewayTimeout
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON504 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListSourceIndicesClientResponse parses an HTTP response from a ListSourceIndicesWithResponse call
+func ParseListSourceIndicesClientResponse(rsp *http.Response) (*ListSourceIndicesClientResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListSourceIndicesClientResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SourceIndexList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ValidationError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest BadGateway
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 504:
 		var dest GatewayTimeout

@@ -37,21 +37,33 @@ func buildQuery(from, to time.Time, entities []domain.EntityRef, filter string, 
 	filters = append(filters, groups...)
 	return map[string]any{"bool": map[string]any{"filter": filters}}, nil
 }
-func (client *Client) buildSort(rules []capability.EventSort) ([]map[string]any, error) {
-	clauses := []map[string]any{}
+func validateSortRules(rules []capability.EventSort) error {
 	seen := map[string]bool{}
 	for _, rule := range rules {
 		spec, ok := lookupField(rule.Field)
-		if !ok || (rule.Direction != "asc" && rule.Direction != "desc") {
-			return nil, sourceRequestError("invalid_source_request", "sort contains an unsupported field or direction")
+		if !ok || !spec.sortable() || (rule.Direction != "asc" && rule.Direction != "desc") {
+			return sourceRequestError("invalid_source_request", "sort contains an unsupported field or direction")
 		}
 		if seen[spec.Path] {
-			return nil, sourceRequestError("invalid_source_request", "sort fields must be unique")
+			return sourceRequestError("invalid_source_request", "sort fields must be unique")
 		}
+		seen[spec.Path] = true
+	}
+	return nil
+}
+
+func sortClauses(rules []capability.EventSort, documentIDField string) ([]map[string]any, error) {
+	if err := validateSortRules(rules); err != nil {
+		return nil, err
+	}
+	clauses := []map[string]any{}
+	seen := map[string]bool{}
+	for _, rule := range rules {
+		spec, _ := lookupField(rule.Field)
 		seen[spec.Path] = true
 		clauses = append(clauses, map[string]any{spec.Path: map[string]any{"order": rule.Direction, "missing": "_last", "unmapped_type": string(spec.Type)}})
 	}
-	for _, tie := range []struct{ path, direction string }{{"timestamp", "desc"}, {"_index", "asc"}, {client.documentIDField, "asc"}} {
+	for _, tie := range []struct{ path, direction string }{{"timestamp", "desc"}, {"_index", "asc"}, {documentIDField, "asc"}} {
 		if !seen[tie.path] {
 			clauses = append(clauses, map[string]any{tie.path: map[string]any{"order": tie.direction}})
 			seen[tie.path] = true
@@ -77,6 +89,13 @@ func entityFilterQuery(entities []domain.EntityRef) (map[string]any, []string, e
 			return nil, nil, err
 		}
 		for _, field := range fields {
+			if field.Wildcard {
+				if !validHash(value) {
+					continue
+				}
+				should = append(should, map[string]any{"wildcard": map[string]any{field.Path: map[string]any{"value": "*" + value + "*", "case_insensitive": true}}})
+				continue
+			}
 			clause := map[string]any{"value": value}
 			if field.CaseInsensitive {
 				clause["case_insensitive"] = true
@@ -91,6 +110,7 @@ func entityFilterQuery(entities []domain.EntityRef) (map[string]any, []string, e
 type entityField struct {
 	Path            string
 	CaseInsensitive bool
+	Wildcard        bool
 }
 
 func entityFields(kind, value string) ([]entityField, error) {
@@ -119,29 +139,36 @@ func entityFields(kind, value string) ([]entityField, error) {
 		}
 		return result, nil
 	case "account", "user":
-		return []entityField{
-			{Path: "data.srcuser", CaseInsensitive: true},
-			{Path: "data.dstuser", CaseInsensitive: true},
-			{Path: "data.win.eventdata.targetUserName", CaseInsensitive: true},
-			{Path: "data.office365.UserId", CaseInsensitive: true},
-			{Path: "data.github.actor", CaseInsensitive: true},
-			{Path: "data.github.user", CaseInsensitive: true},
-		}, nil
+		return entityFieldsByKind("account")
+	case "process":
+		return entityFieldsByKind("process")
+	case "file":
+		return entityFieldsByKind("file")
+	case "registry":
+		return entityFieldsByKind("registry")
 	case "file_hash", "hash", "md5", "sha1", "sha256":
-		return []entityField{
-			{Path: "syscheck.md5_after"},
-			{Path: "syscheck.sha1_after"},
-			{Path: "syscheck.sha256_after"},
-			{Path: "data.virustotal.source.md5"},
-			{Path: "data.virustotal.source.sha1"},
-		}, nil
+		return entityFieldsByKind("file_hash")
 	case "url":
-		return []entityField{{Path: "data.url"}}, nil
+		return entityFieldsByKind("url")
 	case "domain":
-		return []entityField{{Path: "data.gcp.jsonPayload.queryName"}}, nil
+		return entityFieldsByKind("domain")
 	default:
 		return nil, &RequestError{Operation: "event search", Message: "unsupported_entity_type"}
 	}
+}
+
+func entityFieldsByKind(kind string) ([]entityField, error) {
+	result := []entityField{}
+	for _, spec := range fieldRegistry {
+		if spec.Entity != kind {
+			continue
+		}
+		result = append(result, entityField{Path: spec.Path, CaseInsensitive: spec.CaseInsensitive, Wildcard: spec.Wildcard})
+	}
+	if len(result) == 0 {
+		return nil, &RequestError{Operation: "event search", Message: "unsupported_entity_type"}
+	}
+	return result, nil
 }
 
 func groupValueFilters(groupBy []string, groupValues []*string) ([]any, error) {
@@ -151,7 +178,7 @@ func groupValueFilters(groupBy []string, groupValues []*string) ([]any, error) {
 	filters := make([]any, 0, len(groupBy))
 	for index, field := range groupBy {
 		spec, ok := lookupField(field)
-		if !ok || spec.Path == "" {
+		if !ok || spec.Path == "" || !spec.groupable() {
 			return nil, &RequestError{Operation: "event search", Message: "group_by contains an unsupported field"}
 		}
 		if groupValues[index] == nil {

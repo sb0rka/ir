@@ -10,9 +10,17 @@ import (
 
 // Access is constructed by the service from project-scoped Secrets. Public
 // request bodies never provide credentials, vendor URLs, or source instances.
+// IndexScope selects the project index. It comes from the project configuration,
+// never from a public request body, and is checked against the same syntax as startup.
+type IndexScope struct {
+	Pattern         string
+	DocumentIDField string
+}
+
 type Access struct {
 	Cookie string
 	Basic  *BasicCredentials
+	Index  *IndexScope
 }
 
 type BasicCredentials struct {
@@ -192,4 +200,9 @@ type AccountUserinfoSource interface {
 // SIEM backends respond.
 type SourceProber interface {
 	Probe(context.Context, Access) (string, error)
+}
+
+// IndexCatalog lists indexes the project credentials can read. It does not search them.
+type IndexCatalog interface {
+	ListIndices(context.Context, Access) ([]domain.SourceIndex, error)
 }

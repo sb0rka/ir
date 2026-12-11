@@ -21,7 +21,7 @@ import (
 	"github.com/sb0rka/ir/apps/gateway/internal/domain"
 	"github.com/sb0rka/ir/apps/gateway/internal/registry"
 	"github.com/sb0rka/ir/apps/gateway/internal/service"
-	"github.com/sb0rka/ir/packages/common"
+	"github.com/sb0rka/ir/apps/gateway/internal/sources"
 )
 
 type projectConfigurationFixture struct {
@@ -29,10 +29,14 @@ type projectConfigurationFixture struct {
 	values map[string]map[string]map[string]string
 }
 
-func (fixture *projectConfigurationFixture) Resolve(_ context.Context, _ string, project string, names ...string) (map[string]string, error) {
+func (fixture *projectConfigurationFixture) Resolve(_ context.Context, _ string, project string, names ...string) (map[string]capability.Access, error) {
 	fixture.mu.RLock()
 	defer fixture.mu.RUnlock()
-	return common.ConfigurationCookies(fixture.values[project], names...)
+	catalog, err := sources.Default()
+	if err != nil {
+		return nil, err
+	}
+	return catalog.ResolveCredentials(fixture.values[project], names...)
 }
 
 func (fixture *projectConfigurationFixture) set(project string, values map[string]map[string]string) {
@@ -87,7 +91,7 @@ func TestSourceAvailabilityFollowsProjectCredentialsWithoutMapping(t *testing.T)
 	}))
 	defer vendor.Close()
 	providers := []registry.Provider{}
-	for code, selector := range map[string]string{config.PTMaxPatrolSIEM: config.PTMaxPatrolCookie, config.PTNAD: config.PTNADCookie} {
+	for code, selector := range map[string]string{config.PTMaxPatrolSIEM: sources.PTMaxPatrolCookie, config.PTNAD: sources.PTNADCookie} {
 		provider := availabilityProvider{code: code, url: vendor.URL, client: vendor.Client()}
 		providers = append(providers, registry.Provider{Source: domain.Source{Code: code, Capabilities: []domain.Capability{domain.CapabilityAccountUserinfo}}, CredentialSecret: selector, AccountUserinfo: provider, Prober: provider})
 	}

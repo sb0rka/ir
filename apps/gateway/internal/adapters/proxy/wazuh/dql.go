@@ -196,10 +196,7 @@ func dqlValue(spec fieldSpec, op, value string, quoted bool) (map[string]any, er
 		return map[string]any{"range": map[string]any{spec.Path: map[string]any{key: coerceRangeValue(spec, value)}}}, nil
 	}
 	if !quoted && strings.Contains(value, "*") {
-		if spec.Type != fieldKeyword || len(value) > 256 || strings.Count(value, "*") > 4 {
-			return nil, sourceRequestError("invalid_source_request", "unsupported DQL wildcard")
-		}
-		return map[string]any{"wildcard": map[string]any{spec.Path: map[string]any{"value": value}}}, nil
+		return wildcardQuery(spec, value)
 	}
-	return map[string]any{"term": map[string]any{spec.Path: coerceRangeValue(spec, value)}}, nil
+	return exactQuery(spec, coerceRangeValue(spec, value)), nil
 }

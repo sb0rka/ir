@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseConfiguration } from './configuration'
+import { parseConfiguration, setSourceField } from './configuration'
 
 describe('source JSON configuration', () => {
   it('preserves names and string values including whitespace and prototype names', () => {
@@ -27,5 +27,20 @@ describe('source JSON configuration', () => {
   })
   it('does not include secret fragments in validation errors', () => {
     expect(() => parseConfiguration('[{"name":"pt-nad","a":"private-fragment\\x"}]')).toThrow('Некорректная JSON-строка')
+  })
+  it('sets and clears one source field without changing the others', () => {
+    const raw = '[{"name":"wazuh","username":"reader","password":"secret"},{"name":"pt-nad","sessionid":"nad"}]'
+    const updated = setSourceField(raw, 'wazuh', 'index', 'bench-events-*')
+    expect(parseConfiguration(updated).wazuh.index).toBe('bench-events-*')
+    expect(parseConfiguration(updated).wazuh.password).toBe('secret')
+    expect(parseConfiguration(updated)['pt-nad'].sessionid).toBe('nad')
+    const cleared = setSourceField(updated, 'wazuh', 'index', '')
+    expect(parseConfiguration(cleared).wazuh.index).toBeUndefined()
+    expect(parseConfiguration(cleared).wazuh.username).toBe('reader')
+  })
+  it('rejects an unknown source, the name key, and a duplicate document', () => {
+    expect(() => setSourceField('[{"name":"wazuh","username":"a"}]', 'other', 'index', 'x')).toThrow('Источник не найден')
+    expect(() => setSourceField('[{"name":"wazuh","username":"a"}]', 'wazuh', 'name', 'other')).toThrow('Нельзя менять имя источника')
+    expect(() => setSourceField('[{"name":"wazuh","a":"1","a":"2"}]', 'wazuh', 'index', 'x')).toThrow('повторяющийся ключ')
   })
 })

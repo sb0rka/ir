@@ -126,6 +126,9 @@ func gatewayOperationAllowed(method, path string) bool {
 	if len(parts) == 6 && parts[2] == "evidence" && parts[3] == "exports" && parts[5] == "content" {
 		return true
 	}
+	if len(parts) == 5 && parts[2] == "sources" && parts[4] == "indices" {
+		return true
+	}
 	if len(parts) >= 6 && parts[2] == "sources" {
 		switch parts[4] {
 		case "account":

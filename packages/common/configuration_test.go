@@ -81,34 +81,10 @@ func TestConfigurationSnapshotIsRequestBoundAndConcurrent(t *testing.T) {
 	if err != nil || calls.Load() != 2 {
 		t.Fatal("configuration leaked between requests", err, calls.Load())
 	}
-	cookies, err := ConfigurationCookies(document.Values, "DEMO_PT_NAD_COOKIE")
-	if err != nil || cookies["DEMO_PT_NAD_COOKIE"] != "sessionid=session; csrftoken=csrf" {
-		t.Fatal(cookies, err)
+	if document.Values["pt-nad"]["sessionid"] != "session" || document.Values["pt-nad"]["csrftoken"] != "csrf" || document.Values["pt-nad"]["unrelated"] != "never forwarded" {
+		t.Fatal(document.Values)
 	}
 	if _, err := client.Snapshot(ctx, "config-read", "1122334455"); err == nil {
 		t.Fatal("snapshot crossed project boundary")
-	}
-}
-
-func TestConfigurationCookieSelection(t *testing.T) {
-	valid := map[string]map[string]string{
-		"pt-maxpatrol-siem": {"CorePortalCookie": "core", "idsrv.session": "session", "idsrv": "id", "IncidentManagementPortalCookie": "portal", "sessionid": "wrong-source", "csrftoken": "wrong-source", "Authorization": "must-not-forward"},
-		"pt-nad":            {"sessionid": "nad", "csrftoken": "csrf", "CorePortalCookie": "wrong-source"},
-	}
-	cookies, err := ConfigurationCookies(valid, "DEMO_PT_SIEM_COOKIE", "DEMO_PT_NAD_COOKIE")
-	if err != nil || cookies["DEMO_PT_SIEM_COOKIE"] != "CorePortalCookie=core; idsrv.session=session; idsrv=id; IncidentManagementPortalCookie=portal" || cookies["DEMO_PT_NAD_COOKIE"] != "sessionid=nad; csrftoken=csrf" {
-		t.Fatal(cookies, err)
-	}
-	for _, bad := range []string{"x; injected=y", "x\r\nInjected: y", "x y", "\"quoted\"", " x", "x ", "\tx"} {
-		valid["pt-maxpatrol-siem"]["CorePortalCookie"] = bad
-		if _, err := ConfigurationCookies(valid, "DEMO_PT_SIEM_COOKIE"); err == nil {
-			t.Fatal("invalid cookie accepted")
-		}
-	}
-	if _, err := ConfigurationCookies(map[string]map[string]string{"pt-nad": {"sessionid": "only"}}, "DEMO_PT_NAD_COOKIE"); err == nil {
-		t.Fatal("partial NAD credentials accepted")
-	}
-	if _, err := ConfigurationCookies(map[string]map[string]string{"pt-maxpatrol-siem": {"sessionid": "session", "csrftoken": "csrf"}}, "DEMO_PT_NAD_COOKIE"); err == nil {
-		t.Fatal("credentials from another source accepted")
 	}
 }

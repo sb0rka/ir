@@ -23,7 +23,7 @@ const (
 func ptnadDefinition() Definition {
 	return Definition{
 		Code: PTNAD, CredentialSelector: PTNADCookie,
-		Load: loadPTNAD, DecodeCredentials: func(fields map[string]string) (capability.Access, error) {
+		Load: loadPTNAD, DecodeAccess: func(fields map[string]string) (capability.Access, error) {
 			cookie, err := ptnadCookie(fields)
 			return capability.Access{Cookie: cookie}, err
 		},

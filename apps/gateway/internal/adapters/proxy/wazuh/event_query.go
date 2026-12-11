@@ -21,7 +21,7 @@ func (provider *Provider) EventQueryDescription() capability.EventQueryDescripti
 			}
 			ops = []string{"=", "!=", ">", ">=", "<", "<=", "in", "is_null", "is_not_null"}
 		}
-		result.Fields = append(result.Fields, capability.EventField{Name: name, Type: kind, Operators: ops, Column: true, Sort: true, Group: true})
+		result.Fields = append(result.Fields, capability.EventField{Name: name, Type: kind, Operators: ops, Column: true, Sort: spec.sortable(), Group: spec.groupable()})
 	}
 	sort.Slice(result.Fields, func(i, j int) bool { return result.Fields[i].Name < result.Fields[j].Name })
 	return result
@@ -85,6 +85,10 @@ func (provider *Provider) ValidateEventQuery(request capability.SearchEventsRequ
 	if aggregate {
 		seen := map[string]bool{}
 		for _, field := range request.GroupBy {
+			spec, ok := lookupField(field)
+			if !ok || !spec.groupable() {
+				return sourceRequestError("unsupported_query_control", "Wazuh cannot group by "+field)
+			}
 			if seen[field] {
 				return sourceRequestError("unsupported_query_control", "group fields must be unique")
 			}
@@ -97,6 +101,5 @@ func (provider *Provider) ValidateEventQuery(request capability.SearchEventsRequ
 		}
 		return nil
 	}
-	_, err := provider.client.buildSort(request.Sort)
-	return err
+	return validateSortRules(request.Sort)
 }

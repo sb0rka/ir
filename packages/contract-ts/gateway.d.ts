@@ -353,6 +353,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sources/{source}/indices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List indexes a project source can read
+         * @description Returns concrete indexes, aliases and data streams the project credentials can name. A pattern those credentials cannot expand is omitted, and the pattern stored for the project is still returned in selected so it can be kept or replaced by hand. Agent credentials cannot call this operation. The source is never asked to change an index.
+         */
+        get: operations["listSourceIndices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1090,7 +1110,7 @@ export interface components {
          * @description Operation that a source can perform through the Gateway.
          * @enum {string}
          */
-        Capability: "findings" | "sessions" | "events" | "entity_lookup" | "artifact_analysis" | "endpoints" | "response_catalog" | "account_userinfo" | "evidence_payload" | "evidence_file";
+        Capability: "findings" | "sessions" | "events" | "entity_lookup" | "artifact_analysis" | "endpoints" | "response_catalog" | "account_userinfo" | "evidence_payload" | "evidence_file" | "index_selection";
         /** @description External security product registered in the Gateway. */
         Source: {
             /** @description Stable source identifier used in requests and provenance. */
@@ -1114,6 +1134,17 @@ export interface components {
             status: "online" | "degraded" | "offline";
             /** @description Operations implemented by this source. */
             capabilities: components["schemas"]["Capability"][];
+        };
+        /** @description One index, alias, or data stream the project credentials can name. */
+        SourceIndex: {
+            name: string;
+            /** @enum {string} */
+            kind: "index" | "alias" | "data_stream";
+        };
+        SourceIndexList: {
+            items: components["schemas"]["SourceIndex"][];
+            /** @description Index pattern currently stored for the project. Empty when the source has no index scope. */
+            selected: string;
         };
     };
     responses: {
@@ -1887,6 +1918,41 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
+            default: components["responses"]["ErrorResponse"];
+        };
+    };
+    listSourceIndices: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected Sb0rka project. Must match the project agent key or both delegated JWTs. */
+                "X-Project-ID": components["parameters"]["ProjectId"];
+            };
+            path: {
+                /** @description Registered source code. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Indexes visible to the project credentials. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceIndexList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["BadGateway"];
+            503: components["responses"]["ServiceUnavailable"];
+            504: components["responses"]["GatewayTimeout"];
             default: components["responses"]["ErrorResponse"];
         };
     };

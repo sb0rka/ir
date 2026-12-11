@@ -37,6 +37,27 @@ export async function listProjectSources(
   return (data.items ?? []) as ProjectSource[]
 }
 
+export interface SourceIndex {
+  name: string
+  kind: 'index' | 'alias' | 'data_stream'
+}
+
+export async function listSourceIndices(
+  projectId: string,
+  sourceCode: string,
+  signal?: AbortSignal,
+): Promise<{ items: SourceIndex[]; selected: string }> {
+  const { data, error, response } = await gatewayClient.GET('/api/v1/sources/{source}/indices', {
+    signal,
+    params: {
+      header: { 'X-Project-ID': projectId },
+      path: { source: sourceCode },
+    },
+  })
+  if (error || !data) throw unwrapError(error, response.status)
+  return { items: data.items ?? [], selected: data.selected ?? '' }
+}
+
 export async function probeSourceUserinfo(projectId: string, sourceCode: string): Promise<string> {
   const { data, error, response } = await gatewayClient.GET(
     '/api/v1/sources/{source}/account/userinfo',

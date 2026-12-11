@@ -33,40 +33,47 @@ type entityBuilder struct {
 	relationIdx  map[string]struct{}
 }
 
-func mapHit(index, documentID string, source alertSource, fetchedAt time.Time) (mappedAlert, error) {
+func mapHit(index, documentID string, doc document, fetchedAt time.Time) (mappedAlert, error) {
 	index = strings.TrimSpace(index)
 	documentID = strings.TrimSpace(documentID)
 	if index == "" || documentID == "" {
 		return mappedAlert{}, &ResponseError{Operation: "event search", Message: "alert identity is missing"}
 	}
-	occurredAt, err := parseOccurredAt(source)
+	occurredAt, err := parseOccurredAt(doc)
 	if err != nil {
 		return mappedAlert{}, err
 	}
 	externalID := index + "/" + documentID
-	title := boundText(source.Rule.Description, 512)
+	groups := doc.strs("rule.groups")
+	title := boundText(doc.str("rule.description"), 512)
+	if title == "" && strings.TrimSpace(doc.str("rule.id")) != "" {
+		title = "Wazuh rule " + boundText(doc.str("rule.id"), 64)
+	}
 	if title == "" {
-		title = "Wazuh rule " + boundText(source.Rule.ID, 64)
+		title = windowsTitle(doc)
 	}
+	if title == "" {
+		title = "Wazuh event"
+	}
+	eventType := mapEventType(groups)
+	if !hasRuleGroups(groups) {
+		winType := mapWindowsEventType(doc.str("data.win.system.channel"), doc.str("data.win.system.providerName"), doc.str("data.win.system.eventID"))
+		if winType != "" {
+			eventType = winType
+		}
+	}
+	windows := windowsContextActive(groups, doc)
 	attrs := map[string]any{}
-	putAttr(attrs, "rule.id", source.Rule.ID)
-	if source.Rule.Level != nil {
-		attrs["rule.level"] = *source.Rule.Level
+	putRegisteredAttributes(attrs, doc, groups, windows)
+	if hasGroup(groups, "audit_command") || hasGroup(groups, "sudo") || doc.str("data.audit.command") != "" {
+		if command := doc.str("data.command"); command != "" {
+			putAttr(attrs, "data.audit.command", basename(command))
+		}
 	}
-	putAttrList(attrs, "rule.groups", source.Rule.Groups)
-	putAttrInt(attrs, "rule.firedtimes", source.Rule.FiredTimes)
-	putAttrInt(attrs, "rule.frequency", source.Rule.Frequency)
-	putAttrList(attrs, "rule.mitre.id", source.Rule.Mitre.ID)
-	putAttrList(attrs, "rule.mitre.tactic", source.Rule.Mitre.Tactic)
-	putAttrList(attrs, "rule.mitre.technique", source.Rule.Mitre.Technique)
-	putAttr(attrs, "agent.id", source.Agent.ID)
-	putAttr(attrs, "agent.name", source.Agent.Name)
-	putAttr(attrs, "agent.ip", source.Agent.IP)
-	putAttr(attrs, "manager.name", source.Manager.Name)
-	putAttr(attrs, "decoder.name", source.Decoder.Name)
-	putAttr(attrs, "location", source.Location)
-	putAttr(attrs, "GeoLocation.country_name", source.GeoLocation.CountryName)
-	putAttr(attrs, "GeoLocation.city_name", source.GeoLocation.CityName)
+	level := -1
+	if n, ok := doc.long("rule.level"); ok {
+		level = int(n)
+	}
 
 	builder := &entityBuilder{
 		fetchedAt:   fetchedAt,
@@ -76,12 +83,12 @@ func mapHit(index, documentID string, source alertSource, fetchedAt time.Time) (
 		entityIdx:   map[string]struct{}{},
 		relationIdx: map[string]struct{}{},
 	}
-	addFamilyContext(builder, attrs, source)
+	addFamilyContext(builder, doc, groups)
 
 	event := domain.Event{
-		Type:       mapEventType(source.Rule.Groups),
+		Type:       eventType,
 		Title:      title,
-		Severity:   mapSeverity(ruleLevel(source.Rule.Level)),
+		Severity:   mapSeverity(level),
 		OccurredAt: occurredAt,
 		Entities:   builder.mentions(),
 		Attributes: attrs,
@@ -202,70 +209,42 @@ func validHash(value string) bool {
 	return true
 }
 
-func addFamilyContext(builder *entityBuilder, attrs map[string]any, source alertSource) {
-	agentHost := builder.add("host", source.Agent.Name, "mentions")
-	agentIP := builder.add("ip", source.Agent.IP, "mentions")
+func addFamilyContext(builder *entityBuilder, doc document, groups []string) {
+	agentHost := builder.add("host", doc.str("agent.name"), "mentions")
+	agentIP := builder.add("ip", doc.str("agent.ip"), "mentions")
 	if agentHost.Type != "" && agentIP.Type != "" {
 		builder.relate("has_interface", agentHost, agentIP)
 	}
 
-	groups := source.Rule.Groups
 	eventType := mapEventType(groups)
-
-	srcIP := builder.add("ip", source.Data.SrcIP, "src")
-	dstIP := builder.add("ip", source.Data.DstIP, "dst")
-	srcUser := builder.add("account", source.Data.SrcUser, "actor")
-	_ = builder.add("account", source.Data.DstUser, "object", "account")
-	putAttr(attrs, "data.srcport", source.Data.SrcPort)
-	putAttr(attrs, "data.dstport", source.Data.DstPort)
-	putAttr(attrs, "data.protocol", source.Data.Protocol)
-	putAttr(attrs, "data.id", source.Data.ID)
-	putAttr(attrs, "data.url", source.Data.URL)
-	putAttr(attrs, "data.status", source.Data.Status)
-	putAttr(attrs, "data.integration", source.Data.Integration)
-
-	if source.Data.URL != "" {
-		builder.add("url", source.Data.URL, "object")
+	srcIP := builder.add("ip", doc.str("data.srcip"), "src")
+	dstIP := builder.add("ip", doc.str("data.dstip"), "dst")
+	srcUser := builder.add("account", doc.str("data.srcuser"), "actor")
+	_ = builder.add("account", doc.str("data.dstuser"), "object", "account")
+	if doc.str("data.url") != "" {
+		builder.add("url", doc.str("data.url"), "object")
 	}
 
-	if hasGroup(groups, "win_authentication_failed") || hasGroup(groups, "windows") || source.Data.Win.System.Computer != "" || source.Data.Win.EventData.TargetUserName != "" || source.Data.Win.EventData.IPAddress != "" {
-		builder.add("account", source.Data.Win.EventData.TargetUserName, "account")
-		builder.add("ip", source.Data.Win.EventData.IPAddress, "src")
-		winHost := builder.add("host", source.Data.Win.System.Computer, "object")
-		winIP := builder.add("ip", source.Data.Win.EventData.IPAddress)
-		if winHost.Type != "" && winIP.Type != "" {
-			builder.relate("connected_to", winIP, winHost)
-		}
-		builder.add("host", source.Data.SystemName, "object")
-		builder.add("account", source.Data.DstUser, "account")
-		putAttr(attrs, "data.win.system.eventID", source.Data.Win.System.EventID)
-		putAttr(attrs, "data.win.system.channel", source.Data.Win.System.Channel)
-		putAttr(attrs, "data.win.eventdata.logonType", source.Data.Win.EventData.LogonType)
-	}
+	addWindowsContext(builder, doc, groups)
 
 	if hasGroup(groups, "syscheck") {
-		hash := source.Syscheck.SHA256After
+		hash := doc.str("syscheck.sha256_after")
 		if hash == "" {
-			hash = source.Syscheck.SHA1After
+			hash = doc.str("syscheck.sha1_after")
 		}
 		if hash == "" {
-			hash = source.Syscheck.MD5After
+			hash = doc.str("syscheck.md5_after")
 		}
 		builder.add("file_hash", hash, "file")
-		putAttr(attrs, "syscheck.path", source.Syscheck.Path)
-		putAttr(attrs, "syscheck.event", source.Syscheck.Event)
-		putAttr(attrs, "syscheck.md5_after", source.Syscheck.MD5After)
-		putAttr(attrs, "syscheck.sha1_after", source.Syscheck.SHA1After)
-		putAttr(attrs, "syscheck.sha256_after", source.Syscheck.SHA256After)
 	}
 
-	if source.Data.AWS.Source != "" || hasGroup(groups, "aws") || hasGroup(groups, "aws_guardduty") {
-		remote := source.Data.AWS.Service.Action.NetworkConnectionAction.RemoteIPDetails.IPAddressV4
+	if doc.str("data.aws.source") != "" || hasGroup(groups, "aws") || hasGroup(groups, "aws_guardduty") {
+		remote := doc.str("data.aws.service.action.networkConnectionAction.remoteIpDetails.ipAddressV4")
 		if remote == "" {
-			remote = source.Data.AWS.Service.Action.AWSAPICallAction.RemoteIPDetails.IPAddressV4
+			remote = doc.str("data.aws.service.action.awsApiCallAction.remoteIpDetails.ipAddressV4")
 		}
-		local := source.Data.AWS.Service.Action.NetworkConnectionAction.LocalIPDetails.IPAddressV4
-		direction := strings.ToUpper(source.Data.AWS.Service.Action.NetworkConnectionAction.ConnectionDirection)
+		local := doc.str("data.aws.service.action.networkConnectionAction.localIpDetails.ipAddressV4")
+		direction := strings.ToUpper(doc.str("data.aws.service.action.networkConnectionAction.connectionDirection"))
 		remoteRef := domain.EntityRef{}
 		localRef := domain.EntityRef{}
 		if direction == "INBOUND" {
@@ -278,79 +257,27 @@ func addFamilyContext(builder *entityBuilder, attrs map[string]any, source alert
 		if localRef.Type != "" && remoteRef.Type != "" {
 			builder.relate("connected_to", localRef, remoteRef)
 		}
-		putAttr(attrs, "data.aws.accountId", source.Data.AWS.AccountID)
-		putAttr(attrs, "data.aws.region", source.Data.AWS.Region)
-		putAttr(attrs, "data.aws.type", source.Data.AWS.Type)
-		putAttr(attrs, "data.aws.source", source.Data.AWS.Source)
-		putAttr(attrs, "data.aws.title", source.Data.AWS.Title)
 	}
 
-	if hasGroup(groups, "office365") || source.Data.Office365.UserID != "" {
-		builder.add("account", source.Data.Office365.UserID, "actor")
-		builder.add("ip", source.Data.Office365.ClientIP, "src")
-		putAttr(attrs, "data.office365.Operation", source.Data.Office365.Operation)
-		putAttr(attrs, "data.office365.Workload", source.Data.Office365.Workload)
+	if hasGroup(groups, "office365") || doc.str("data.office365.UserId") != "" {
+		builder.add("account", doc.str("data.office365.UserId"), "actor")
+		builder.add("ip", doc.str("data.office365.ClientIP"), "src")
 	}
-
-	if hasGroup(groups, "ms-graph") || source.Data.MSGraph.IPAddress != "" {
-		builder.add("ip", source.Data.MSGraph.IPAddress, "src")
-		putAttr(attrs, "data.ms-graph.title", source.Data.MSGraph.Title)
-		putAttr(attrs, "data.ms-graph.severity", source.Data.MSGraph.Severity)
-		putAttr(attrs, "data.ms-graph.category", source.Data.MSGraph.Category)
+	if hasGroup(groups, "ms-graph") || doc.str("data.ms-graph.ipAddress") != "" {
+		builder.add("ip", doc.str("data.ms-graph.ipAddress"), "src")
 	}
-
-	if hasGroup(groups, "github") || source.Data.GitHub.Actor != "" {
-		builder.add("account", source.Data.GitHub.Actor, "actor")
-		builder.add("account", source.Data.GitHub.User, "object")
-		putAttr(attrs, "data.github.org", source.Data.GitHub.Org)
-		putAttr(attrs, "data.github.action", source.Data.GitHub.Action)
-		putAttr(attrs, "data.github.repo", source.Data.GitHub.Repo)
+	if hasGroup(groups, "github") || doc.str("data.github.actor") != "" {
+		builder.add("account", doc.str("data.github.actor"), "actor")
+		builder.add("account", doc.str("data.github.user"), "object")
 	}
-
-	if hasGroup(groups, "gcp") || source.Data.GCP.JSONPayload.SourceIP != "" {
-		builder.add("ip", source.Data.GCP.JSONPayload.SourceIP, "src")
-		builder.add("host", source.Data.GCP.JSONPayload.VMInstanceName, "object")
-		builder.add("domain", strings.TrimSuffix(source.Data.GCP.JSONPayload.QueryName, "."), "object")
-		putAttr(attrs, "data.gcp.resource.labels.project_id", source.Data.GCP.Resource.Labels.ProjectID)
+	if hasGroup(groups, "gcp") || doc.str("data.gcp.jsonPayload.sourceIP") != "" {
+		builder.add("ip", doc.str("data.gcp.jsonPayload.sourceIP"), "src")
+		builder.add("host", doc.str("data.gcp.jsonPayload.vmInstanceName"), "object")
+		builder.add("domain", strings.TrimSuffix(doc.str("data.gcp.jsonPayload.queryName"), "."), "object")
 	}
-
-	if hasGroup(groups, "virustotal") || source.Data.VirusTotal.Source.SHA1 != "" {
-		builder.add("file_hash", source.Data.VirusTotal.Source.SHA1, "file")
-		builder.add("file_hash", source.Data.VirusTotal.Source.MD5, "file")
-		putAttr(attrs, "data.virustotal.positives", source.Data.VirusTotal.Positives)
-		putAttr(attrs, "data.virustotal.source.file", basename(source.Data.VirusTotal.Source.File))
-		putAttr(attrs, "data.virustotal.source.md5", source.Data.VirusTotal.Source.MD5)
-	}
-
-	if hasGroup(groups, "vulnerability-detector") || source.Data.Vulnerability.CVE != "" {
-		putAttr(attrs, "data.vulnerability.cve", source.Data.Vulnerability.CVE)
-		putAttr(attrs, "data.vulnerability.package.name", source.Data.Vulnerability.Package.Name)
-		putAttr(attrs, "data.vulnerability.package.version", source.Data.Vulnerability.Package.Version)
-		putAttr(attrs, "data.vulnerability.severity", source.Data.Vulnerability.Severity)
-		putAttr(attrs, "data.vulnerability.status", source.Data.Vulnerability.Status)
-		if source.Data.Vulnerability.CVSS.CVSS3.BaseScore > 0 {
-			attrs["data.vulnerability.cvss.cvss3.base_score"] = source.Data.Vulnerability.CVSS.CVSS3.BaseScore
-		}
-	}
-
-	if hasGroup(groups, "audit_command") || hasGroup(groups, "sudo") || source.Data.Audit.Command != "" {
-		putAttr(attrs, "data.audit.command", basename(source.Data.Audit.Command))
-		if source.Data.Command != "" {
-			putAttr(attrs, "data.audit.command", basename(source.Data.Command))
-		}
-		putAttr(attrs, "data.audit.exe", basename(source.Data.Audit.Exe))
-		putAttr(attrs, "data.audit.success", source.Data.Audit.Success)
-		putAttr(attrs, "data.audit.type", source.Data.Audit.Type)
-	}
-
-	if hasGroup(groups, "docker") {
-		putAttr(attrs, "data.docker.Action", source.Data.Docker.Action)
-		putAttr(attrs, "data.docker.Type", source.Data.Docker.Type)
-	}
-	if hasGroup(groups, "osquery") {
-		putAttr(attrs, "data.osquery.name", source.Data.Osquery.Name)
-		putAttr(attrs, "data.osquery.action", source.Data.Osquery.Action)
-		putAttr(attrs, "data.osquery.pack", source.Data.Osquery.Pack)
+	if hasGroup(groups, "virustotal") || doc.str("data.virustotal.source.sha1") != "" {
+		builder.add("file_hash", doc.str("data.virustotal.source.sha1"), "file")
+		builder.add("file_hash", doc.str("data.virustotal.source.md5"), "file")
 	}
 
 	if eventType == "authentication.success" || eventType == "authentication.failure" {

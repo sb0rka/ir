@@ -1,10 +1,10 @@
 package wazuh
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -20,6 +20,9 @@ var _ capability.EventSource = (*Provider)(nil)
 var _ capability.EventAggregator = (*Provider)(nil)
 var _ capability.SourceProber = (*Provider)(nil)
 var _ capability.EventCursorCloser = (*Provider)(nil)
+var _ capability.IndexCatalog = (*Provider)(nil)
+
+const maxListedIndices = 1000
 
 func NewProvider(cfg ClientConfig) (registry.Provider, error) {
 	client, err := NewClient(cfg)
@@ -27,18 +30,81 @@ func NewProvider(cfg ClientConfig) (registry.Provider, error) {
 		return registry.Provider{}, err
 	}
 	p := &Provider{client: client}
-	return registry.Provider{Source: domain.Source{Code: SourceCode, Name: "Wazuh", Kind: "siem", Mode: "proxy", Status: "offline", Capabilities: []domain.Capability{domain.CapabilityEvents}}, CredentialSecret: CredentialSelector, Events: p, EventAggregation: p, Prober: p}, nil
+	return registry.Provider{Source: domain.Source{Code: SourceCode, Name: "Wazuh", Kind: "siem", Mode: "proxy", Status: "offline", Capabilities: []domain.Capability{domain.CapabilityEvents, domain.CapabilityIndexSelection}}, CredentialSecret: CredentialSelector, Events: p, EventAggregation: p, Prober: p, Indices: p}, nil
+}
+
+// ListIndices resolves the project pattern and, when that is not already the
+// default alerts pattern, the default as well. A role that cannot expand a
+// pattern returns 403 for that pattern only; the stored pattern stays available
+// for manual entry. Names with a leading dot are system indexes and are omitted.
+func (provider *Provider) ListIndices(ctx context.Context, access capability.Access) ([]domain.SourceIndex, error) {
+	scope, err := indexScope(access)
+	if err != nil {
+		return nil, err
+	}
+	patterns := []string{scope.Pattern}
+	if scope.Pattern != DefaultIndexPattern {
+		patterns = append(patterns, DefaultIndexPattern)
+	}
+	seen := make(map[string]domain.SourceIndex)
+	succeeded := false
+	var hard error
+	for _, pattern := range patterns {
+		items, denied, err := provider.client.resolveIndices(ctx, access, pattern)
+		if err != nil {
+			if hard == nil {
+				hard = err
+			}
+			continue
+		}
+		if denied {
+			continue
+		}
+		succeeded = true
+		for _, item := range items {
+			if !listableIndexName(item.Name) {
+				continue
+			}
+			if _, exists := seen[item.Name]; exists {
+				continue
+			}
+			seen[item.Name] = item
+		}
+	}
+	if !succeeded {
+		if hard != nil {
+			return nil, hard
+		}
+		return []domain.SourceIndex{}, nil
+	}
+	result := make([]domain.SourceIndex, 0, len(seen))
+	for _, item := range seen {
+		result = append(result, item)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
+	if len(result) > maxListedIndices {
+		result = result[:maxListedIndices]
+	}
+	return result, nil
+}
+
+func listableIndexName(name string) bool {
+	return name != "" && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, "/\\,*?[]\r\n\x00") && !strings.Contains(name, "..")
 }
 
 func (provider *Provider) SearchEvents(ctx context.Context, access capability.Access, request capability.SearchEventsRequest) (page capability.EventPage, err error) {
 	if request.Limit < 1 || request.Limit > 100 {
 		return page, sourceRequestError("invalid_limit", "limit must be between 1 and 100")
 	}
+	scope, err := indexScope(access)
+	if err != nil {
+		return page, err
+	}
 	query, err := provider.eventQuery(request)
 	if err != nil {
 		return page, translateError(err)
 	}
-	sort, err := provider.client.buildSort(request.Sort)
+	sort, err := sortClauses(request.Sort, scope.DocumentIDField)
 	if err != nil {
 		return page, err
 	}
@@ -50,17 +116,20 @@ func (provider *Provider) SearchEvents(ctx context.Context, access capability.Ac
 		}
 		includes = append(includes, spec.Path)
 	}
-	cursor := providerCursor{Version: 1}
+	cursor := providerCursor{Version: 2, Scope: scopeBinding(scope)}
 	if request.Cursor != "" {
 		cursor, err = decodeProviderCursor(request.Cursor)
 		if err != nil {
 			return page, err
 		}
+		if cursor.Scope != scopeBinding(scope) {
+			return page, sourceRequestError("invalid_cursor", "cursor does not match the configured index")
+		}
 		if len(cursor.Sort) != 0 && len(cursor.Sort) != len(sort) {
 			return page, sourceRequestError("invalid_cursor", "cursor sort is invalid")
 		}
 	} else {
-		cursor.PIT, err = provider.client.openPIT(ctx, access)
+		cursor.PIT, err = provider.client.openPIT(ctx, access, scope)
 		if err != nil {
 			return page, err
 		}
@@ -75,7 +144,7 @@ func (provider *Provider) SearchEvents(ctx context.Context, access capability.Ac
 	if err != nil {
 		return page, err
 	}
-	response, err := provider.client.search(ctx, access, searchRequest{Size: request.Limit + 1, TrackTotalHits: cursor.Total == nil, PIT: &pointInTime{ID: cursor.PIT, KeepAlive: pitKeepAlive}, Query: query, Sort: sort, SearchAfter: cursor.Sort, Source: sourceFilter{Includes: includes}})
+	response, err := provider.client.search(ctx, access, searchRequest{Size: request.Limit + 1, TrackTotalHits: cursor.Total == nil, PIT: &pointInTime{ID: cursor.PIT, KeepAlive: pitKeepAlive}, Query: query, Sort: sort, SearchAfter: cursor.Sort, Source: sourceFilter{Includes: includes}}, scope)
 	if err != nil {
 		return page, err
 	}
@@ -100,10 +169,10 @@ func (provider *Provider) SearchEvents(ctx context.Context, access capability.Ac
 		hits = hits[:request.Limit]
 	}
 	for _, hit := range hits {
-		if err = provider.client.validateIndex(hit.Index); err != nil {
+		if err = provider.client.validateIndex(hit.Index, scope.Pattern); err != nil {
 			return page, err
 		}
-		if _, _, err = provider.client.validateRef(hit.Index + "/" + hit.ID); err != nil {
+		if _, _, err = provider.client.validateRef(hit.Index+"/"+hit.ID, scope.Pattern); err != nil {
 			return page, err
 		}
 		if len(hit.Sort) != len(sort) {
@@ -112,14 +181,18 @@ func (provider *Provider) SearchEvents(ctx context.Context, access capability.Ac
 		// A configured doc-values key must be an exact copy of the native _id.
 		// Missing or different keys cannot silently weaken search_after ordering.
 		for i, clause := range sort {
-			if _, ok := clause[provider.client.documentIDField]; ok {
+			if _, ok := clause[scope.DocumentIDField]; ok {
 				if value, ok := hit.Sort[i].(string); !ok || value != hit.ID {
 					return page, &domain.UpstreamError{StatusCode: 502, Message: "Wazuh document ID sort field is missing or differs from _id"}
 				}
 			}
 		}
+		doc, err := parseDocument(hit.Source)
+		if err != nil {
+			return page, err
+		}
 		var mapped mappedAlert
-		mapped, err = mapHit(hit.Index, hit.ID, hit.Source, provider.client.now().UTC())
+		mapped, err = mapHit(hit.Index, hit.ID, doc, provider.client.now().UTC())
 		if err != nil {
 			return page, translateError(err)
 		}
@@ -127,7 +200,7 @@ func (provider *Provider) SearchEvents(ctx context.Context, access capability.Ac
 		for _, rule := range request.Sort {
 			fields = append(fields, rule.Field)
 		}
-		applyColumns(&mapped.Event, fields, hit.Source)
+		applyColumns(&mapped.Event, fields, doc)
 		page.Events = append(page.Events, mapped.Event)
 		page.Entities = append(page.Entities, mapped.Entities...)
 		page.Relations = append(page.Relations, mapped.Relations...)
@@ -141,27 +214,13 @@ func (provider *Provider) SearchEvents(ctx context.Context, access capability.Ac
 	return page, err
 }
 
-func applyColumns(event *domain.Event, columns []string, source alertSource) {
-	raw, _ := json.Marshal(source)
-	values := map[string]any{}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	_ = decoder.Decode(&values)
+func applyColumns(event *domain.Event, columns []string, doc document) {
 	for _, column := range columns {
 		spec, ok := lookupField(column)
 		if !ok {
 			continue
 		}
-		var value any = values
-		for _, part := range strings.Split(spec.Path, ".") {
-			object, ok := value.(map[string]any)
-			if !ok {
-				value = nil
-				break
-			}
-			value = object[part]
-		}
-		if bounded, ok := projectValue(value); ok {
+		if bounded, ok := projectValue(doc.get(spec.Path)); ok {
 			event.Attributes[column] = bounded
 		}
 	}
@@ -208,7 +267,11 @@ func (provider *Provider) release(ctx context.Context, access capability.Access,
 }
 
 func (provider *Provider) Probe(ctx context.Context, access capability.Access) (string, error) {
-	response, err := provider.client.search(ctx, access, searchRequest{Size: 0, Source: sourceFilter{Includes: []string{"id"}}, Query: map[string]any{"match_all": map[string]any{}}})
+	scope, err := indexScope(access)
+	if err != nil {
+		return "offline", err
+	}
+	response, err := provider.client.search(ctx, access, searchRequest{Size: 0, Source: sourceFilter{Includes: []string{"id"}}, Query: map[string]any{"match_all": map[string]any{}}}, scope)
 	if err != nil {
 		return "offline", err
 	}
@@ -220,6 +283,10 @@ func (provider *Provider) Probe(ctx context.Context, access capability.Access) (
 
 func (provider *Provider) ResolveContext(ctx context.Context, access capability.Access, request capability.ResolveContextRequest) (capability.ContextPage, error) {
 	page := capability.ContextPage{}
+	scope, err := indexScope(access)
+	if err != nil {
+		return page, err
+	}
 	type documentRef struct {
 		Index  string   `json:"_index"`
 		ID     string   `json:"_id"`
@@ -231,7 +298,7 @@ func (provider *Provider) ResolveContext(ctx context.Context, access capability.
 		if wanted[id] {
 			continue
 		}
-		index, doc, err := provider.client.validateRef(id)
+		index, doc, err := provider.client.validateRef(id, scope.Pattern)
 		if err != nil {
 			return page, err
 		}
@@ -262,7 +329,7 @@ func (provider *Provider) ResolveContext(ctx context.Context, access capability.
 				Index  string          `json:"_index"`
 				ID     string          `json:"_id"`
 				Found  bool            `json:"found"`
-				Source alertSource     `json:"_source"`
+				Source json.RawMessage `json:"_source"`
 				Error  json.RawMessage `json:"error"`
 			} `json:"docs"`
 		}
@@ -289,7 +356,12 @@ func (provider *Provider) ResolveContext(ctx context.Context, access capability.
 				}
 				continue
 			}
-			mapped, err := mapHit(doc.Index, doc.ID, doc.Source, provider.client.now().UTC())
+			parsed, err := parseDocument(doc.Source)
+			if err != nil {
+				partial = err
+				continue
+			}
+			mapped, err := mapHit(doc.Index, doc.ID, parsed, provider.client.now().UTC())
 			if err != nil {
 				partial = translateError(err)
 				continue
@@ -304,17 +376,24 @@ func (provider *Provider) ResolveContext(ctx context.Context, access capability.
 		if err != nil {
 			return page, translateError(err)
 		}
-		sort, _ := provider.client.buildSort(nil)
-		response, err := provider.client.search(ctx, access, searchRequest{Size: 1, Query: query, Sort: sort, Source: sourceFilter{Includes: sourceIncludes}})
+		sort, err := sortClauses(nil, scope.DocumentIDField)
+		if err != nil {
+			return page, err
+		}
+		response, err := provider.client.search(ctx, access, searchRequest{Size: 1, Query: query, Sort: sort, Source: sourceFilter{Includes: sourceIncludes}}, scope)
 		if err != nil {
 			return page, err
 		}
 		found := false
 		for _, hit := range response.Hits.Hits {
-			if err := provider.client.validateIndex(hit.Index); err != nil {
+			if err := provider.client.validateIndex(hit.Index, scope.Pattern); err != nil {
 				return page, err
 			}
-			mapped, err := mapHit(hit.Index, hit.ID, hit.Source, provider.client.now().UTC())
+			parsed, err := parseDocument(hit.Source)
+			if err != nil {
+				return page, err
+			}
+			mapped, err := mapHit(hit.Index, hit.ID, parsed, provider.client.now().UTC())
 			if err != nil {
 				return page, translateError(err)
 			}

@@ -20,7 +20,7 @@ const (
 func maxpatrolDefinition() Definition {
 	return Definition{
 		Code: PTMaxPatrolSIEM, CredentialSelector: PTMaxPatrolCookie,
-		Load: loadMaxpatrol, DecodeCredentials: func(fields map[string]string) (capability.Access, error) {
+		Load: loadMaxpatrol, DecodeAccess: func(fields map[string]string) (capability.Access, error) {
 			cookie, err := maxpatrolCookie(fields)
 			return capability.Access{Cookie: cookie}, err
 		},

@@ -15,7 +15,7 @@
     "wazuh": {
       "time":"timestamp", "strategy":"native",
       "host":[{"path":"agent.name","case_insensitive":true},{"path":"data.win.system.computer","case_insensitive":true},{"path":"data.system_name","case_insensitive":true},{"path":"data.gcp.jsonPayload.vmInstanceName","case_insensitive":true}],
-      "ip":[{"path":"agent.ip"},{"path":"data.srcip"},{"path":"data.dstip"},{"path":"data.win.eventdata.ipAddress"},{"path":"data.office365.ClientIP"},{"path":"data.gcp.jsonPayload.sourceIP"},{"path":"data.aws.service.action.networkConnectionAction.remoteIpDetails.ipAddressV4"},{"path":"data.aws.service.action.awsApiCallAction.remoteIpDetails.ipAddressV4"},{"path":"data.ms-graph.ipAddress"}]
+      "ip":[{"path":"agent.ip"},{"path":"data.srcip"},{"path":"data.dstip"},{"path":"data.win.eventdata.ipAddress"},{"path":"data.win.eventdata.sourceIp"},{"path":"data.win.eventdata.destinationIp"},{"path":"data.office365.ClientIP"},{"path":"data.gcp.jsonPayload.sourceIP"},{"path":"data.aws.service.action.networkConnectionAction.remoteIpDetails.ipAddressV4"},{"path":"data.aws.service.action.awsApiCallAction.remoteIpDetails.ipAddressV4"},{"path":"data.ms-graph.ipAddress"}]
     },
     "pt-nad": {"time":"start/ts","strategy":"entities","host":[],"ip":[]}
   }

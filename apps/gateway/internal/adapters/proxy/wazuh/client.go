@@ -22,21 +22,19 @@ import (
 
 const SourceCode = "wazuh"
 const CredentialSelector = "WAZUH_BASIC"
+const DefaultIndexPattern = "wazuh-alerts-*"
+const DefaultDocumentIDField = "_id"
 const pitKeepAlive = "5m"
 const maxResponseBytes = 8 << 20
 
 type ClientConfig struct {
-	HTTP            proxy.HTTPClientConfig
-	IndexPattern    string
-	DocumentIDField string
-	Now             func() time.Time
+	HTTP proxy.HTTPClientConfig
+	Now  func() time.Time
 }
 
 type Client struct {
-	http            *proxy.HTTPClient
-	indexPattern    string
-	documentIDField string
-	now             func() time.Time
+	http *proxy.HTTPClient
+	now  func() time.Time
 }
 
 type pointInTime struct {
@@ -48,15 +46,6 @@ var indexPatternSyntax = regexp.MustCompile(`^[a-z0-9][a-z0-9.*_-]*$`)
 var documentFieldSyntax = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.]*$`)
 
 func NewClient(cfg ClientConfig) (*Client, error) {
-	if cfg.IndexPattern == "" {
-		cfg.IndexPattern = "wazuh-alerts-*"
-	}
-	if cfg.DocumentIDField == "" {
-		cfg.DocumentIDField = "_id"
-	}
-	if err := ValidateIndexSettings(cfg.IndexPattern, cfg.DocumentIDField); err != nil {
-		return nil, err
-	}
 	backend, err := proxy.NewHTTPClient(cfg.HTTP)
 	if err != nil {
 		return nil, err
@@ -64,7 +53,18 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Client{http: backend, indexPattern: cfg.IndexPattern, documentIDField: cfg.DocumentIDField, now: cfg.Now}, nil
+	return &Client{http: backend, now: cfg.Now}, nil
+}
+
+func indexScope(access capability.Access) (capability.IndexScope, error) {
+	if access.Index == nil {
+		return capability.IndexScope{}, sourceRequestError("source_unavailable", "Wazuh index is not configured for this project")
+	}
+	scope := *access.Index
+	if err := ValidateIndexSettings(scope.Pattern, scope.DocumentIDField); err != nil {
+		return capability.IndexScope{}, sourceRequestError("source_unavailable", "Wazuh index configuration is invalid")
+	}
+	return scope, nil
 }
 
 func (client *Client) doJSON(ctx context.Context, access capability.Access, method, endpoint string, query url.Values, body, dest any) error {
@@ -132,14 +132,14 @@ func (client *Client) doJSON(ctx context.Context, access capability.Access, meth
 	return nil
 }
 
-func (client *Client) openPIT(ctx context.Context, access capability.Access) (string, error) {
+func (client *Client) openPIT(ctx context.Context, access capability.Access, scope capability.IndexScope) (string, error) {
 	var response struct {
 		ID     string `json:"pit_id"`
 		Shards struct {
 			Failed int `json:"failed"`
 		} `json:"_shards"`
 	}
-	err := client.doJSON(ctx, access, http.MethodPost, client.indexPattern+"/_search/point_in_time", url.Values{"keep_alive": {pitKeepAlive}}, nil, &response)
+	err := client.doJSON(ctx, access, http.MethodPost, scope.Pattern+"/_search/point_in_time", url.Values{"keep_alive": {pitKeepAlive}}, nil, &response)
 	if err != nil {
 		return "", err
 	}
@@ -158,9 +158,9 @@ func (client *Client) closePIT(ctx context.Context, access capability.Access, id
 	}{[]string{id}}, nil)
 }
 
-func (client *Client) search(ctx context.Context, access capability.Access, body searchRequest) (searchResponse, error) {
+func (client *Client) search(ctx context.Context, access capability.Access, body searchRequest, scope capability.IndexScope) (searchResponse, error) {
 	var response searchResponse
-	endpoint := client.indexPattern + "/_search"
+	endpoint := scope.Pattern + "/_search"
 	if body.PIT != nil {
 		endpoint = "_search"
 	}
@@ -178,20 +178,96 @@ func (client *Client) search(ctx context.Context, access capability.Access, body
 	return response, err
 }
 
-func (client *Client) validateIndex(index string) error {
-	matched, err := path.Match(client.indexPattern, index)
+// resolveIndices reads _resolve/index for one pattern. A 403 or 404 means this
+// pattern is not expandable by the project role; the caller keeps the other
+// patterns and the manually stored value. The response may be an array of
+// named objects or a map keyed by name, depending on the indexer version.
+func (client *Client) resolveIndices(ctx context.Context, access capability.Access, pattern string) (items []domain.SourceIndex, denied bool, err error) {
+	var response struct {
+		Indices     json.RawMessage `json:"indices"`
+		Aliases     json.RawMessage `json:"aliases"`
+		DataStreams json.RawMessage `json:"data_streams"`
+	}
+	err = client.doJSON(ctx, access, http.MethodGet, "_resolve/index/"+pattern, url.Values{"expand_wildcards": {"open"}}, nil, &response)
+	var upstream *domain.UpstreamError
+	if errors.As(err, &upstream) && (upstream.StatusCode == http.StatusForbidden || upstream.StatusCode == http.StatusNotFound) {
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	indexes, err := namesFromResolve(response.Indices)
+	if err != nil {
+		return nil, false, &domain.UpstreamError{StatusCode: 502, Message: "Wazuh index list is invalid"}
+	}
+	aliases, err := namesFromResolve(response.Aliases)
+	if err != nil {
+		return nil, false, &domain.UpstreamError{StatusCode: 502, Message: "Wazuh index list is invalid"}
+	}
+	streams, err := namesFromResolve(response.DataStreams)
+	if err != nil {
+		return nil, false, &domain.UpstreamError{StatusCode: 502, Message: "Wazuh index list is invalid"}
+	}
+	items = make([]domain.SourceIndex, 0, len(indexes)+len(aliases)+len(streams))
+	for _, name := range indexes {
+		items = append(items, domain.SourceIndex{Name: name, Kind: "index"})
+	}
+	for _, name := range aliases {
+		items = append(items, domain.SourceIndex{Name: name, Kind: "alias"})
+	}
+	for _, name := range streams {
+		items = append(items, domain.SourceIndex{Name: name, Kind: "data_stream"})
+	}
+	return items, false, nil
+}
+
+func namesFromResolve(raw json.RawMessage) ([]string, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	if raw[0] == '[' {
+		var named []struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(raw, &named); err != nil {
+			return nil, err
+		}
+		names := make([]string, 0, len(named))
+		for _, item := range named {
+			if item.Name != "" {
+				names = append(names, item.Name)
+			}
+		}
+		return names, nil
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(object))
+	for name := range object {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
+func (client *Client) validateIndex(index, pattern string) error {
+	matched, err := path.Match(pattern, index)
 	if err != nil || !matched || strings.ContainsAny(index, "/\\,*?[]\r\n\x00") || strings.Contains(index, "..") {
 		return sourceRequestError("invalid_source_ref", "source event index is outside the configured alerts pattern")
 	}
 	return nil
 }
 
-func (client *Client) validateRef(id string) (string, string, error) {
+func (client *Client) validateRef(id, pattern string) (string, string, error) {
 	index, document, ok := strings.Cut(id, "/")
 	if !ok || document == "" || len(document) > 512 || strings.ContainsAny(document, "\r\n\x00") {
 		return "", "", sourceRequestError("invalid_source_ref", "Wazuh source event ID is invalid")
 	}
-	if err := client.validateIndex(index); err != nil {
+	if err := client.validateIndex(index, pattern); err != nil {
 		return "", "", err
 	}
 	return index, document, nil
