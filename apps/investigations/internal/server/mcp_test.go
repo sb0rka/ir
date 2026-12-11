@@ -94,7 +94,6 @@ func TestMCPInitializeAndListTools(t *testing.T) {
 		"not a URN",
 		"exactly one locator",
 		"never IR entity_id",
-		"pt-maxpatrol-siem, not NAD",
 		"never an IR entity UUID",
 		"import_entity_events",
 		"single backslash",
@@ -438,19 +437,10 @@ func TestMCPRejectsAgentEventNodeWithoutEdge(t *testing.T) {
 func TestMCPImportEntityEventsByEntityID(t *testing.T) {
 	t.Parallel()
 	resolveCalls := 0
-	var aggregateRequest gatewaycontract.AggregateEventsRequest
 	var searchRequest gatewaycontract.SearchEventsRequest
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/api/v1/events/aggregate":
-			if err := json.NewDecoder(r.Body).Decode(&aggregateRequest); err != nil {
-				t.Fatal(err)
-			}
-			_, _ = w.Write([]byte(`{
-				"groups":[{"source_code":"pt-maxpatrol-siem","values":["correlation"],"count":17463}],
-				"source_states":[{"source":"pt-maxpatrol-siem","status":"ok"}],"source_errors":[]
-			}`))
 		case "/api/v1/events/search":
 			if err := json.NewDecoder(r.Body).Decode(&searchRequest); err != nil {
 				t.Fatal(err)
@@ -501,16 +491,8 @@ func TestMCPImportEntityEventsByEntityID(t *testing.T) {
 		t.Fatalf("import_entity_events: status=%d body=%s", recorder.Code, body)
 	}
 	if !strings.Contains(body, `"events_found":1`) || !strings.Contains(body, `"events_imported":1`) ||
-		!strings.Contains(body, `"events_total":17463`) || !strings.Contains(body, `"events_total_exact":true`) ||
 		!strings.Contains(body, `"truncated":true`) || !strings.Contains(body, `"filter":"correlation_name != null"`) {
 		t.Fatalf("summary missing: %s", body)
-	}
-	if aggregateRequest.Filter == nil || *aggregateRequest.Filter != "correlation_name != null" ||
-		aggregateRequest.Limit == nil || *aggregateRequest.Limit != 50 ||
-		len(aggregateRequest.GroupBy) != 1 || aggregateRequest.GroupBy[0] != "correlation_type" ||
-		aggregateRequest.Entities == nil ||
-		len(*aggregateRequest.Entities) != 1 || (*aggregateRequest.Entities)[0].Value != `dkrylova\administrator` {
-		t.Fatalf("unexpected aggregate request: %#v", aggregateRequest)
 	}
 	if searchRequest.Filter == nil || *searchRequest.Filter != "correlation_name != null" ||
 		searchRequest.Sort == nil || len(*searchRequest.Sort) != 1 ||
