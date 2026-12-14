@@ -1,100 +1,64 @@
-# Правила разработки
+# Agent Guidelines
 
-## Источник правды
+## Build, Test, and Development Commands
 
-- OpenAPI редактируется в `api/<service>/openapi.yaml`, `paths/` и `shared/`.
-- `packages/contract/**/*.gen.go` и `packages/contract-ts/**/*.d.ts` создаёт
-  `task gen`; вручную их не менять.
-- После изменения контракта запускать `task gen` и коммитить результат вместе
-  со спекой.
+- Build and lint OpenAPI: `task spec`
+- Regenerate API contracts: `task gen`
+- Build gateway and ir-api: `task build`
+- Run full checks: `task check`
+- Start local Postgres: `task db:up`
+- Apply database migrations: `task db:migrate`
+- Stop local Postgres: `task db:down`
+- Stop and wipe Postgres volume: `task db:wipe`
+- Start local apps: `task apps:up`
+- Stop local apps: `task apps:down`
 
-## Границы кода
+## Before Completing a Task
 
-- `cmd/ir-api` связывает `server`, `transport` и `store/psql`; `server` зависит
-  от `store.Database` и транспортных интерфейсов, а `transport` не импортирует
-  `server`.
-- HTTP-обработчики работают с SQL через `store.Database`.
-- Общий код для `api`, `auth` и `ir-api` сначала проверять в
-  `github.com/sb0rka/sb0rka/packages/core`. Не копировать конфиг, логирование,
-  PostgreSQL-пул и auth context.
-- `authentication` обслуживается HTTP transport: cookies и redirects не входят
-  в business Server. Его generated ServerInterface входит в transport.API через
-  композицию с DomainAPI; gen-stubs пропускает этот домен.
-- Сгенерированный роутер регистрируется в `registerDomains`; один новый домен
-  требует обновить также интерфейс `transport.API`.
+- Run `task spec` when OpenAPI changed, to build and lint it.
+- Run `task check` to verify generation, the build, Go, and TypeScript.
 
-## Безопасность
+## Security & Config Tips
 
-- `project_id` берётся только из проверенного `X-Project-ID`; любой запрос по
-  идентификатору фильтруется по нему.
-- Отсутствующая и чужая запись обе отвечают `404`.
-- Внутри разрешённого проекта пользователи имеют одинаковые права IR. Пользовательский JWT имеет
-  аудиторию `sb0rka-ir`; локальная сессия, отдельный consent и текущий RBAC API
-  проверяются перед каждым project-scoped REST/MCP запросом. `X-Project-ID`
-  выбирает проект, но не предоставляет доступ.
-- Проектный ключ `s0_ir_agent_…` открывает доменные REST/MCP операции после
-  проверки активного SHA-256 и проекта в БД IR на каждом запросе. Управление
-  ключом, OIDC и конфигурацией остаётся пользовательским. Ротация сразу
-  инвалидирует прежний ключ; исходное значение хранится в Platform Secrets.
-- Агентская запись результатов и предложений групп не зависит от SoM issue.
-  Автор аудита берётся из проверенного auth context, а не из входного JSON.
-- Group decisions дополнительно ограничены корнем `parent_id` дерева:
-  `(project_id, root_investigation_id)`. Независимые roots не разделяют группы,
-  review, lineage или idempotency. Group scope не расширяет graph view и не
-  является новым ACL. Инварианты и frontend API — в [docs/grouping.md](docs/grouping.md).
-- Gateway определяет источники по серверной конфигурации backend и credentials
-  проекта. Пользовательский путь проверяет grants/RBAC; агентский проверяет тот
-  же Bearer в БД IR и читает локальную AES-GCM-копию конфигурации без Auth или
-  Platform calls. Копия обновляется при сохранении/перечитывании через IR;
-  `IR_GATEWAY_CONFIGURATION_KEY` общий для IR/Gateway и независим от session/OIDC
-  ключей. Vendor URL и NAD store IDs остаются серверными параметрами. Индекс Wazuh
-  и поле идентификатора документа задаются в JSON проекта (`index`,
-  `document_id_field`), а не переменными процесса. Список индексов доступен
-  пользовательской сессии и не отдаётся агентскому ключу.
+- Use `.env` for local overrides; never commit secrets.
 
-## Проверки
+## Work Tips
 
-```bash
-task spec
-task check
-```
+- Do not add tests unless explicitly asked.
+- Do not make commits unless explicitly asked.
 
-Для новой логики добавлять тесты. Минимум для transport/store — успешный путь,
-невалидный ввод и чужой проект.
+## Documentation Tips
 
-## Документация
+README, CONTRIBUTING, and AGENTS contain only the current top-level rules. Put detailed decisions next to the code or in `docs/`. A comment explains the reason or invariant in an unusual, complex case. Do not restate the function name.
 
-README и AGENTS содержат только актуальные правила первого уровня. Подробные
-решения размещаются рядом с кодом или в `docs/`. Комментарий объясняет причину
-или инвариант, а не пересказывает имя функции.
+Additional contributing details: [`CONTRIBUTING.md`](CONTRIBUTING.md)
 
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **ir** (16563 symbols, 45604 relationships, 236 execution flows).
+This project is indexed by GitNexus as **ir** (13944 symbols, 35950 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
-> Index stale? Run `node .gitnexus/run.cjs analyze --index-only` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? Bootstrap with `npx`, `bunx`, or `pnpm dlx` — e.g. `bunx gitnexus@latest analyze` (npm 11 npx crash; #1939).
+> Index stale? Run `node .gitnexus/run.cjs analyze` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? `npx gitnexus analyze` (npm 11 crash → `npm i -g gitnexus`; #1939).
 
 ## Always Do
 
-- **MUST run impact before editing.** Use `impact({target: "symbolName", direction: "upstream"})` or `node .gitnexus/run.cjs impact "symbolName" --direction upstream --repo .`; report callers, processes, and risk. Never substitute grep for graph analysis.
-- **MUST analyze graph changes before committing.** Use `detect_changes({scope: "all"})` (MCP) or `node .gitnexus/run.cjs detect-changes --scope all --repo .` (CLI fallback). `partial: true` or `truncated: true` is not a clean check — a zero means unseen, not unaffected; re-run it. For regression review: `detect_changes({scope: "compare", base_ref: "main"})` or `node .gitnexus/run.cjs detect-changes --scope compare --base-ref "main" --repo .`.
-- MUST warn on HIGH/CRITICAL `risk` pre-edit; never use `riskSharedAxes` to waive a HIGH/CRITICAL `risk` warning. Compare File/symbol: MCP File omits axes; Graph-RAG expands File.
-- **MUST treat `risk: UNKNOWN` as unresolved, not as low.** An empty caller set is not evidence the symbol is unused — it can also mean the callers are not resolvable by the index (plain-object property access, dynamic dispatch, cross-language calls). `impact` pairs `UNKNOWN` with a `riskNote` saying so. Confirm with a text search before treating the symbol as safe to change or delete; do not proceed on the strength of a zero.
-- **MUST use `query({search_query: "concept"})` for concepts/flows, `context({name: "symbolName"})` for a named symbol, or `impact` for blast radius, on read-only callers, dependencies, imports, or execution flow.** Graph first; text search only for empty/`UNKNOWN`/literals.
-- For security review, `explain({target: "fileOrSymbol"})` lists taint findings (source→sink flows; needs `analyze --pdg`).
+- **MUST run impact analysis before editing any symbol.** Before modifying a function, class, or method, run `impact({target: "symbolName", direction: "upstream"})` and report the blast radius (direct callers, affected processes, risk level) to the user.
+- **MUST run `detect_changes()` before committing** to verify your changes only affect expected symbols and execution flows. For regression review, compare against the default branch: `detect_changes({scope: "compare", base_ref: "main"})`.
+- **MUST warn the user** if impact analysis returns HIGH or CRITICAL risk before proceeding with edits.
+- When exploring unfamiliar code, use `query({query: "concept"})` to find execution flows instead of grepping. It returns process-grouped results ranked by relevance.
+- When you need full context on a specific symbol — callers, callees, which execution flows it participates in — use `context({name: "symbolName"})`.
 
 ## Never Do
 
-- NEVER edit a function, class, or method before MCP/CLI impact analysis.
-- NEVER ignore HIGH or CRITICAL risk warnings from impact analysis, and never read `UNKNOWN` as an all-clear — it means the walk could not answer, which is the one verdict that requires confirming by other means.
+- NEVER edit a function, class, or method without first running `impact` on it.
+- NEVER ignore HIGH or CRITICAL risk warnings from impact analysis.
 - NEVER rename symbols with find-and-replace — use `rename` which understands the call graph.
-- NEVER commit before MCP/CLI graph change analysis.
+- NEVER commit changes without running `detect_changes()` to check affected scope.
 
 ## Resources
 
 | Resource | Use for |
-| --- | --- |
+|----------|---------|
 | `gitnexus://repo/ir/context` | Codebase overview, check index freshness |
 | `gitnexus://repo/ir/clusters` | All functional areas |
 | `gitnexus://repo/ir/processes` | All execution flows |
@@ -103,12 +67,12 @@ This project is indexed by GitNexus as **ir** (16563 symbols, 45604 relationship
 ## CLI
 
 | Task | Read this skill file |
-| --- | --- |
-| Understand architecture / "How does X work?" | `.claude/skills/gitnexus-exploring/SKILL.md` |
-| Blast radius / "What breaks if I change X?" | `.claude/skills/gitnexus-impact-analysis/SKILL.md` |
-| Trace bugs / "Why is X failing?" | `.claude/skills/gitnexus-debugging/SKILL.md` |
-| Rename / extract / split / refactor | `.claude/skills/gitnexus-refactoring/SKILL.md` |
-| Tools, resources, schema reference | `.claude/skills/gitnexus-guide/SKILL.md` |
-| Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus-cli/SKILL.md` |
+|------|---------------------|
+| Understand architecture / "How does X work?" | `.claude/skills/gitnexus/gitnexus-exploring/SKILL.md` |
+| Blast radius / "What breaks if I change X?" | `.claude/skills/gitnexus/gitnexus-impact-analysis/SKILL.md` |
+| Trace bugs / "Why is X failing?" | `.claude/skills/gitnexus/gitnexus-debugging/SKILL.md` |
+| Rename / extract / split / refactor | `.claude/skills/gitnexus/gitnexus-refactoring/SKILL.md` |
+| Tools, resources, schema reference | `.claude/skills/gitnexus/gitnexus-guide/SKILL.md` |
+| Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus/gitnexus-cli/SKILL.md` |
 
 <!-- gitnexus:end -->
