@@ -456,6 +456,12 @@ components:
           description: Source codes to query; omit to use every allowed source with event search.
           items:
             type: string
+        select_compatible_sources:
+          type: boolean
+          description: >-
+            Select project-available sources that can run the entity search. When
+            true, supply exactly one entity and omit sources and filter_language.
+            Bounded network sources are eligible for IP entities.
         time_range:
           description: Required occurrence-time interval.
           allOf:

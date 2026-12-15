@@ -1203,6 +1203,9 @@ type SearchEventsRequest struct {
 	// Limit Maximum number of events returned after merging all sources.
 	Limit *int `json:"limit,omitempty"`
 
+	// SelectCompatibleSources Select project-available sources that can run the entity search. When true, supply exactly one entity and omit sources and filter_language. Bounded network sources are eligible for IP entities.
+	SelectCompatibleSources *bool `json:"select_compatible_sources,omitempty"`
+
 	// Sort Ordered source event sort rules. Currently supported by pt-maxpatrol-siem and wazuh.
 	Sort *[]EventSort `json:"sort,omitempty"`
 

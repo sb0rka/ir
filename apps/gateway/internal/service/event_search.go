@@ -31,13 +31,15 @@ type eventStream struct {
 	cleanup   string
 }
 
-func (stream *eventStream) fetch(ctx context.Context, service *Service, access ProjectAccess, request SearchEventsRequest) {
+func (stream *eventStream) fetch(ctx context.Context, service *Service, access ProjectAccess, query capability.SearchEventsRequest) {
 	if stream.loaded || stream.position.Done || stream.err != nil {
 		return
 	}
+	query.Limit = stream.position.PageSize
+	query.Cursor = stream.position.PageCursor
 	stream.err = service.callProvider(ctx, access, stream.provider, func(ctx context.Context, credentials capability.Access) error {
 		stream.access = credentials
-		page, err := stream.provider.Events.SearchEvents(ctx, credentials, capability.SearchEventsRequest{TimeFrom: request.TimeFrom, TimeTo: request.TimeTo, Entities: request.Entities, Filter: request.Filter, Columns: request.Columns, Sort: request.Sort, GroupBy: request.GroupBy, GroupValues: request.GroupValues, CommonFilter: request.CommonFilter, FilterLanguage: request.FilterLanguage, Limit: stream.position.PageSize, Cursor: stream.position.PageCursor})
+		page, err := stream.provider.Events.SearchEvents(ctx, credentials, query)
 		if err == nil {
 			stream.page = page
 		}
@@ -97,7 +99,20 @@ func (service *Service) SearchEvents(ctx context.Context, access ProjectAccess, 
 		return SearchEventsResult{}, err
 	}
 	request.CommonFilter = normalized
-	providers, err := service.planEventQuery(request.Sources, capability.SearchEventsRequest{TimeFrom: request.TimeFrom, TimeTo: request.TimeTo, Entities: request.Entities, CommonFilter: request.CommonFilter, Filter: request.Filter, FilterLanguage: request.FilterLanguage, Columns: request.Columns, Sort: request.Sort, GroupBy: request.GroupBy, GroupValues: request.GroupValues, Limit: normalizeLimit(request.Limit)}, false)
+	query := capability.SearchEventsRequest{
+		TimeFrom: request.TimeFrom, TimeTo: request.TimeTo,
+		Entities: request.Entities, CommonFilter: request.CommonFilter,
+		Filter: request.Filter, FilterLanguage: request.FilterLanguage,
+		Columns: request.Columns, Sort: request.Sort,
+		GroupBy: request.GroupBy, GroupValues: request.GroupValues, Limit: normalizeLimit(request.Limit),
+	}
+	var providers []registry.Provider
+	var rejected []domain.SourceError
+	if request.SelectCompatibleSources {
+		providers, rejected, err = service.selectCompatibleEventSources(request.Sources, query)
+	} else {
+		providers, err = service.planEventQuery(request.Sources, query, false)
+	}
 	if err != nil {
 		return SearchEventsResult{}, err
 	}
@@ -112,7 +127,7 @@ func (service *Service) SearchEvents(ctx context.Context, access ProjectAccess, 
 	if request.Cursor != "" && len(state.Sources) != len(providers) {
 		return SearchEventsResult{}, invalidEventCursor()
 	}
-	limit := normalizeLimit(request.Limit)
+	limit := query.Limit
 	streams := make([]*eventStream, 0, len(providers))
 	pending := false
 	for _, provider := range providers {
@@ -137,7 +152,7 @@ func (service *Service) SearchEvents(ctx context.Context, access ProjectAccess, 
 	var wg sync.WaitGroup
 	for _, stream := range streams {
 		wg.Add(1)
-		go func(s *eventStream) { defer wg.Done(); s.fetch(requestCtx, service, access, request) }(stream)
+		go func(s *eventStream) { defer wg.Done(); s.fetch(requestCtx, service, access, query) }(stream)
 	}
 	wg.Wait()
 	result := SearchEventsResult{}
@@ -154,7 +169,7 @@ func (service *Service) SearchEvents(ctx context.Context, access ProjectAccess, 
 		var best *eventStream
 		for _, stream := range streams {
 			if !stream.loaded && !stream.position.Done && stream.err == nil {
-				stream.fetch(requestCtx, service, access, request)
+				stream.fetch(requestCtx, service, access, query)
 				if stream.err == nil && stream.loaded {
 					appendContext(stream)
 				}
@@ -201,6 +216,10 @@ func (service *Service) SearchEvents(ctx context.Context, access ProjectAccess, 
 	}
 	if len(result.SourceErrors) == len(providers) && len(result.Events) == 0 {
 		return SearchEventsResult{}, &AllSourcesError{Items: result.SourceErrors}
+	}
+	result.SourceErrors = append(result.SourceErrors, rejected...)
+	for _, item := range rejected {
+		result.SourceStates = append(result.SourceStates, domain.SourceState{Source: item.Source, Status: "failed"})
 	}
 	if hasNext {
 		result.NextCursor, err = service.encodeEventCursor(state)
@@ -253,7 +272,15 @@ func requestFingerprint(request SearchEventsRequest) string {
 		CommonFilter fieldmap.CommonFilter
 		Language     string
 		Mapping      string
-	}{sources, request.TimeFrom.UTC(), request.TimeTo.UTC(), entityKeys, request.Filter, request.Columns, request.Sort, request.GroupBy, request.GroupValues, request.CommonFilter, request.FilterLanguage, fieldmap.Hash()})
+
+		SelectCompatibleSources bool `json:",omitempty"`
+	}{
+		Sources: sources, From: request.TimeFrom.UTC(), To: request.TimeTo.UTC(),
+		Entities: entityKeys, Filter: request.Filter, Columns: request.Columns, Sort: request.Sort,
+		GroupBy: request.GroupBy, GroupValues: request.GroupValues, CommonFilter: request.CommonFilter,
+		Language: request.FilterLanguage, Mapping: fieldmap.Hash(),
+		SelectCompatibleSources: request.SelectCompatibleSources,
+	})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }

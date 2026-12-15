@@ -797,6 +797,8 @@ export interface components {
         SearchEventsRequest: {
             /** @description Source codes to query; omit to use every allowed source with event search. */
             sources?: string[];
+            /** @description Select project-available sources that can run the entity search. When true, supply exactly one entity and omit sources and filter_language. Bounded network sources are eligible for IP entities. */
+            select_compatible_sources?: boolean;
             /** @description Required occurrence-time interval. */
             time_range: components["schemas"]["TimeRange"];
             /** @description Entity conditions; an event matches when it contains at least one listed entity. */
