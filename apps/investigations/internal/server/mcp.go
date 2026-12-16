@@ -185,24 +185,15 @@ func mcpTool[T any](name, description string) *mcp.Tool {
 
 // Both import and search expose the same explicit native-language boundary.
 func withEventQueryGrammar(tool *mcp.Tool) *mcp.Tool {
-	tool = withSIEMFilterGrammar(tool)
-	if schema, ok := tool.InputSchema.(*jsonschema.Schema); ok {
-		if property, exists := schema.Properties["filter"]; exists {
-			property.Description = "Choose filter_language before writing the native predicate. wazuh_dql: field:value, field >= number/date, AND/OR/NOT, parentheses, field:*, unquoted * wildcard on keyword values; no raw DSL or pipelines. pt_pdql: field = value, !=, ranges, contains, null checks, and/or/not; no in operator or pipelines. Without filter_language only the legacy bounded predicate follows: " + property.Description
-		}
-	}
-	return tool
-}
-
-// withSIEMFilterGrammar appends the predicate grammar to the `filter` argument;
-// struct tags cannot reference the shared constant.
-func withSIEMFilterGrammar(tool *mcp.Tool) *mcp.Tool {
 	schema, ok := tool.InputSchema.(*jsonschema.Schema)
 	if !ok || schema == nil {
 		return tool
 	}
-	if property, ok := schema.Properties["filter"]; ok && property != nil {
-		property.Description = strings.TrimSpace(property.Description + " " + siemFilterGrammar)
+	if filter := schema.Properties["filter"]; filter != nil {
+		filter.Description += " wazuh_dql uses field:value, field:*, ranges and unquoted * wildcards on keywords. " +
+			"pt_pdql uses field = \"value\", field contains \"value\", ranges and null checks, with no in operator. " +
+			"Use AND/OR/NOT and parentheses. With no filter_language, use the source's legacy predicate syntax, e.g. field = \"value\". " +
+			"Use predicates without pipelines or raw DSL. Response flags (truncated, total, limit) are not filter fields."
 	}
 	return tool
 }
@@ -385,17 +376,6 @@ func mcpFailure(err error) (*mcp.CallToolResult, any, error) {
 	}, nil, nil
 }
 
-// siemFilterGrammar is repeated on every SIEM predicate argument: weak models
-// otherwise guess the syntax (`contains(...)`, `~`) or put response flags such
-// as `truncated` into the predicate.
-const siemFilterGrammar = "Syntax: field = \"value\" (exact), field != \"value\", field contains \"value\" (substring), field in (\"a\", \"b\"), field is null / is not null; " +
-	"combine with and/or/not and parentheses; values always in double quotes. " +
-	"Only allowlisted SIEM fields: event_src.host, event_src.ip, src.ip, dst.ip, src.host, dst.host, subject.account.name, subject.account.domain, " +
-	"subject.process.name, subject.process.fullpath, subject.process.cmdline, subject.process.chain, object.process.name, object.process.fullpath, " +
-	"object.process.cmdline, object.process.chain, object.name, object.path, text, action, importance, correlation_name, correlation_type. " +
-	"Response flags (truncated, total, limit) are not filter fields. " +
-	"Example: event_src.host = \"dkrylova.plat.form\" and subject.process.chain contains \"splunkd.exe\" and object.process.chain contains \"splunkd.exe\""
-
 // MCP-facing Gateway entity conditions spell out the IR-vs-source ID split that
 // generated OpenAPI structs leave undescribed.
 type mcpEntityRef struct {
@@ -405,18 +385,18 @@ type mcpEntityRef struct {
 
 type mcpSearchEventsArgs struct {
 	CommonFilter      *gatewaycontract.CommonEventFilter                 `json:"common_filter,omitempty" jsonschema:"Exact hosts and ips. Values within a field are OR; hosts and ips are AND."`
-	FilterLanguage    *gatewaycontract.SearchEventsRequestFilterLanguage `json:"filter_language,omitempty" jsonschema:"pt_pdql for MaxPatrol, wazuh_dql for Wazuh. Discover fields with gateway_list_event_fields."`
-	Sources           *[]string                                          `json:"sources,omitempty" jsonschema:"Codes from gateway_list_sources. Match capability: accounts/process/auth → SIEM (pt-maxpatrol-siem); network sessions → NAD"`
+	FilterLanguage    *gatewaycontract.SearchEventsRequestFilterLanguage `json:"filter_language,omitempty" jsonschema:"Native language supported by the selected sources."`
+	Sources           *[]string                                          `json:"sources,omitempty" jsonschema:"Project source codes."`
 	TimeRange         gatewaycontract.TimeRange                          `json:"time_range" jsonschema:"Required occurrence-time interval"`
-	Entities          *[]mcpEntityRef                                    `json:"entities,omitempty" jsonschema:"Prefer this to find events for an account/host/ip. Never pass IR entity UUIDs here"`
-	Filter            *string                                            `json:"filter,omitempty" jsonschema:"Optional SIEM predicate; use it when the issue lists SIEM fields (event_src.host, subject.process.chain, ...). Prefer entities[] when filtering by identity only."`
+	Entities          *[]mcpEntityRef                                    `json:"entities,omitempty" jsonschema:"Use entity type and value, never IR entity_id."`
+	Filter            *string                                            `json:"filter,omitempty" jsonschema:"Optional event-field predicate. Use entities for identity conditions."`
 	Columns           *[]string                                          `json:"columns,omitempty" jsonschema:"Optional allowlisted SIEM fields to expose"`
 	Sort              *[]gatewaycontract.EventSort                       `json:"sort,omitempty" jsonschema:"Optional SIEM sort rules"`
 	GroupBy           *[]string                                          `json:"group_by,omitempty" jsonschema:"Optional SIEM group_by fields when drilling into an aggregation"`
 	GroupValues       *[]*string                                         `json:"group_values,omitempty" jsonschema:"Group values aligned with group_by"`
 	Limit             *int                                               `json:"limit,omitempty" jsonschema:"Max merged events per page (1-100). Defaults to 20 when omitted; use 100 when reading a whole result set"`
-	Cursor            *string                                            `json:"cursor,omitempty" jsonschema:"Opaque next_cursor from the previous page with the same filters"`
-	IncludeAttributes *bool                                              `json:"include_attributes,omitempty" jsonschema:"Set true whenever you must inspect event content (cmdline, process chain, paths, text, alert context). Default false returns only time/title/entities, so content searches (e.g. for a tool name like mimikatz) find nothing"`
+	Cursor            *string                                            `json:"cursor,omitempty" jsonschema:"Repeat with cursor=next_cursor and the same arguments until next_cursor is absent."`
+	IncludeAttributes *bool                                              `json:"include_attributes,omitempty" jsonschema:"Set true to inspect event content such as command lines, paths or alert text. Defaults to false."`
 }
 
 func (a mcpSearchEventsArgs) toContract() gatewaycontract.SearchEventsRequest {
@@ -467,13 +447,13 @@ type importEntitySelector struct {
 
 type importEntityEventsArgs struct {
 	CommonFilter        *gatewaycontract.CommonEventFilter                 `json:"common_filter,omitempty"`
-	FilterLanguage      *gatewaycontract.SearchEventsRequestFilterLanguage `json:"filter_language,omitempty" jsonschema:"pt_pdql or wazuh_dql; omit only for legacy predicates"`
+	FilterLanguage      *gatewaycontract.SearchEventsRequestFilterLanguage `json:"filter_language,omitempty" jsonschema:"Native language from gateway_list_event_fields."`
 	InvestigationID     openapi_types.UUID                                 `json:"investigation_id" jsonschema:"Investigation UUID"`
 	HypothesisID        *openapi_types.UUID                                `json:"hypothesis_id,omitempty" jsonschema:"Optional active hypothesis UUID"`
 	Entity              importEntitySelector                               `json:"entity" jsonschema:"Exactly one of entity_id or type+value"`
 	TimeRange           *gatewaycontract.TimeRange                         `json:"time_range,omitempty" jsonschema:"Optional search window; defaults to investigation timeline ±24h or last 30 days"`
-	Sources             *[]string                                          `json:"sources,omitempty" jsonschema:"Optional source codes; defaults by entity capability (SIEM for account/host/process)"`
-	Filter              *string                                            `json:"filter,omitempty" jsonschema:"Bounded SIEM predicate, e.g. correlation_name != null; combined with the entity condition."`
+	Sources             *[]string                                          `json:"sources,omitempty" jsonschema:"Project source codes. Omit both sources and filter_language for automatic selection."`
+	Filter              *string                                            `json:"filter,omitempty" jsonschema:"Optional predicate combined with the entity condition."`
 	Sort                *[]gatewaycontract.EventSort                       `json:"sort,omitempty" jsonschema:"Defaults to time desc — the newest events; use time asc for the start of the window"`
 	Limit               *int                                               `json:"limit,omitempty" jsonschema:"Max events to import (1-100, default 50)"`
 	IncludeParticipants *bool                                              `json:"include_participants,omitempty" jsonschema:"When true, also import other entities mentioned on the events. Default false"`
@@ -554,13 +534,6 @@ func (s *Server) importEntityEventsTool(
 	if err != nil {
 		return mcpFailure(err)
 	}
-	sources := args.Sources
-	if sources == nil && args.FilterLanguage == nil {
-		defaultSources := defaultSourcesForEntityType(resolvedEntity.Type)
-		if len(defaultSources) > 0 {
-			sources = &defaultSources
-		}
-	}
 	entities := &[]gatewaycontract.EntityRef{{
 		Type:  resolvedEntity.Type,
 		Value: resolvedEntity.Value,
@@ -568,12 +541,16 @@ func (s *Server) importEntityEventsTool(
 
 	searchReq := gatewaycontract.SearchEventsRequest{
 		CommonFilter: args.CommonFilter, FilterLanguage: args.FilterLanguage,
-		Sources:   sources,
+		Sources:   args.Sources,
 		TimeRange: timeRange,
 		Entities:  entities,
 		Filter:    args.Filter,
 		Sort:      args.Sort,
 		Limit:     &limit,
+	}
+	if args.Sources == nil && args.FilterLanguage == nil {
+		selectCompatible := true
+		searchReq.SelectCompatibleSources = &selectCompatible
 	}
 	var (
 		foundEvents      []gatewaycontract.Event
@@ -830,17 +807,6 @@ func (s *Server) resolveImportTimeRange(
 	return gatewaycontract.TimeRange{From: now.Add(-30 * 24 * time.Hour), To: now}, nil
 }
 
-func defaultSourcesForEntityType(typeCode string) []string {
-	switch strings.ToLower(strings.TrimSpace(typeCode)) {
-	case "account", "host", "hostname", "process", "hash", "file_hash", "md5", "sha1", "sha256":
-		return []string{"pt-maxpatrol-siem"}
-	case "ip", "domain":
-		return nil
-	default:
-		return []string{"pt-maxpatrol-siem"}
-	}
-}
-
 func buildEntityEventsBatch(
 	entity resolvedImportEntity,
 	events []gatewaycontract.Event,
@@ -1049,7 +1015,7 @@ type mcpEvidenceReadArgs struct {
 }
 
 func addGatewayTools(server *mcp.Server, s *Server) {
-	mcp.AddTool(server, mcpTool[struct{}]("gateway_list_event_fields", "List project-available common fields, native fields, operators and filter languages. Native Wazuh uses wazuh_dql; MaxPatrol uses pt_pdql. NAD event filters are bounded common identity filters."), gatewayHandler(s, func(ctx context.Context, _ struct{}, scope socctx.Scope, bearer string) (json.RawMessage, error) {
+	mcp.AddTool(server, mcpTool[struct{}]("gateway_list_event_fields", "List common fields and each project source's native fields, operators and filter languages."), gatewayHandler(s, func(ctx context.Context, _ struct{}, scope socctx.Scope, bearer string) (json.RawMessage, error) {
 		return s.gateway.ListEventFields(ctx, scope.ProjectID, bearer)
 	}))
 	mcp.AddTool(server, mcpTool[gatewaycontract.EvidenceReference](
@@ -1075,16 +1041,8 @@ func addGatewayTools(server *mcp.Server, s *Server) {
 	}))
 	mcp.AddTool(server, withEventQueryGrammar(mcpTool[mcpSearchEventsArgs](
 		"gateway_search_events",
-		"Search normalized events across project-allowed sources. Discover fields using gateway_list_event_fields. Use filter_language:wazuh_dql for Wazuh DQL or pt_pdql for MaxPatrol; common_filter hosts and ips are AND. "+
-			"Filter identities with entities:[{type,value}] (e.g. account + dkrylova\\administrator) — never IR entity_id UUIDs. "+
-			"Filter with source-native fields and the selected language (grammar in filter; a rejected field is named in the error). "+
-			"Pick sources by discovered capabilities and languages; Wazuh supports accounts/process/auth, NAD only bounded network identities. "+
-			"Default limit is 20; attributes are omitted unless include_attributes=true. "+
-			"Recipe for a filter-driven task: sources:[\"pt-maxpatrol-siem\"], filter, include_attributes:true, limit:100; read total; "+
-			"call again with cursor=next_cursor (same arguments) until next_cursor is absent — then every source_states entry is complete and nothing is truncated. "+
-			"Inspect the collected event.attributes locally to select events, then write the selected source_code+source_event_id pairs via add_investigation_agent_results. "+
-			"Empty page with truncated source_states is not proof of absence: follow next_cursor or narrow time_range/filters and retry. "+
-			"To verify one known source_event_id use gateway_resolve_context, not a search filter.",
+		"Search project events. For native predicates, use gateway_list_event_fields to choose sources that support the required fields and operators. "+
+			"Search separately per filter_language. Check source_states and source_errors for gaps. Verify a known source_event_id with gateway_resolve_context.",
 	)), gatewayHandler(s, func(ctx context.Context, args mcpSearchEventsArgs, scope socctx.Scope, bearer string) (json.RawMessage, error) {
 		raw, err := s.gateway.SearchEvents(ctx, scope.ProjectID, bearer, args.toContract())
 		if err != nil {

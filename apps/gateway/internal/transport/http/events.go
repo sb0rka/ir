@@ -227,6 +227,10 @@ func searchEventsRequest(body api.SearchEventsRequest) (service.SearchEventsRequ
 	if body.Entities != nil && len(*body.Entities) > 100 {
 		return service.SearchEventsRequest{}, fmt.Errorf("entities must not contain more than 100 items")
 	}
+	selectCompatible := body.SelectCompatibleSources != nil && *body.SelectCompatibleSources
+	if selectCompatible && (body.Sources != nil || body.FilterLanguage != nil) {
+		return service.SearchEventsRequest{}, fmt.Errorf("select_compatible_sources requires sources and filter_language to be omitted")
+	}
 	timeRange, err := objectTimeRange(body.TimeRange.From, body.TimeRange.To)
 	if err != nil {
 		return service.SearchEventsRequest{}, err
@@ -236,8 +240,9 @@ func searchEventsRequest(body api.SearchEventsRequest) (service.SearchEventsRequ
 		return service.SearchEventsRequest{}, err
 	}
 	request := service.SearchEventsRequest{
-		CommonFilter: commonFilter,
-		Sources:      valueOrEmpty(body.Sources), TimeFrom: timeRange.From, TimeTo: timeRange.To,
+		SelectCompatibleSources: selectCompatible,
+		CommonFilter:            commonFilter,
+		Sources:                 valueOrEmpty(body.Sources), TimeFrom: timeRange.From, TimeTo: timeRange.To,
 		Filter: strings.TrimSpace(stringValue(body.Filter)), Columns: trimmedValues(body.Columns),
 		GroupBy: trimmedValues(body.GroupBy), GroupValues: valueOrEmpty(body.GroupValues),
 		Limit: intValue(body.Limit), Cursor: stringValue(body.Cursor),
