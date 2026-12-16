@@ -75,8 +75,27 @@ services:
     profiles:
       - apps
 
+  # Terminal chat as standalone-mode agent on OpenCode.
+  agent:
+    build:
+      context: apps/agent
+    env_file:
+      - path: ./apps/agent/.env
+        required: false
+    stdin_open: true
+    tty: true
+    volumes:
+      - agent-home-local:/home/app/.local
+      - agent-workspace:/workspace
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    profiles:
+      - agent
+
 volumes:
   pgdata:
+  agent-home-local:
+  agent-workspace:
 
 networks:
   default:

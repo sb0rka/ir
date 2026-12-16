@@ -1,0 +1,67 @@
+// OpenCode 1.19.x replaces env placeholders in the raw text before parsing,
+// comments included. The two limit values are therefore unquoted: they have to
+// become numbers, and an empty variable there makes the whole file unparsable.
+{
+  "$schema": "https://opencode.ai/config.json",
+  "autoupdate": false,
+  "share": "disabled",
+  "model": "llm/default",
+  "small_model": "llm/default",
+  "enabled_providers": ["llm"],
+  "default_agent": "ir",
+  "provider": {
+    "llm": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "llm",
+      "options": {
+        "baseURL": "{env:LLM_BASE_URL}",
+        "apiKey": "{env:LLM_API_KEY}"
+      },
+      "models": {
+        "default": {
+          "id": "{env:LLM_MODEL}",
+          "name": "{env:LLM_MODEL}",
+          // Without a context limit OpenCode never compacts the conversation.
+          "limit": {
+            "context": {env:LLM_CONTEXT_TOKENS},
+            "output": {env:LLM_OUTPUT_TOKENS}
+          }
+        }
+      }
+    }
+  },
+  "mcp": {
+    "sb0rka_ir": {
+      "type": "remote",
+      "url": "{env:SB0RKA_IR_API_MCP_URL}",
+      "oauth": false,
+      "enabled": true,
+      "headers": {
+        "Authorization": "Bearer {env:SB0RKA_IR_AGENT_TOKEN}",
+        "X-Project-ID": "{env:SB0RKA_IR_PROJECT_ID}",
+        "Accept": "application/json, text/event-stream"
+      }
+    }
+  },
+  "permission": {
+    "edit": "ask",
+    "bash": "ask",
+    "external_directory": "ask",
+    "doom_loop": "ask",
+    "webfetch": "deny",
+    "websearch": "deny",
+    // Subagents run on their own prompts, without the IR rules.
+    "task": "deny",
+    "question": "allow"
+  },
+  "agent": {
+    "ir": {
+      "mode": "primary",
+      "description": "Works an Sb0rka IR investigation through the sb0rka_ir MCP server",
+      "prompt": "{file:./prompt.md}"
+    },
+    // The built-in primary agents have no IR rules either.
+    "build": { "disable": true },
+    "plan": { "disable": true }
+  }
+}
