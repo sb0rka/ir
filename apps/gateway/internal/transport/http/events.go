@@ -239,13 +239,17 @@ func searchEventsRequest(body api.SearchEventsRequest) (service.SearchEventsRequ
 	if err != nil {
 		return service.SearchEventsRequest{}, err
 	}
+	sourceIndices, err := sourceIndicesFromAPI(body.SourceIndices)
+	if err != nil {
+		return service.SearchEventsRequest{}, err
+	}
 	request := service.SearchEventsRequest{
 		SelectCompatibleSources: selectCompatible,
 		CommonFilter:            commonFilter,
 		Sources:                 valueOrEmpty(body.Sources), TimeFrom: timeRange.From, TimeTo: timeRange.To,
 		Filter: strings.TrimSpace(stringValue(body.Filter)), Columns: trimmedValues(body.Columns),
 		GroupBy: trimmedValues(body.GroupBy), GroupValues: valueOrEmpty(body.GroupValues),
-		Limit: intValue(body.Limit), Cursor: stringValue(body.Cursor),
+		Limit: intValue(body.Limit), Cursor: stringValue(body.Cursor), SourceIndices: sourceIndices,
 	}
 	if body.FilterLanguage != nil {
 		request.FilterLanguage = string(*body.FilterLanguage)
@@ -274,6 +278,28 @@ func searchEventsRequest(body api.SearchEventsRequest) (service.SearchEventsRequ
 	return request, nil
 }
 
+func sourceIndicesFromAPI(raw *map[string]string) (map[string]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if len(*raw) > 16 {
+		return nil, fmt.Errorf("source_indices contains too many sources")
+	}
+	out := make(map[string]string, len(*raw))
+	for key, value := range *raw {
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+		if key == "" || value == "" || len(key) > 64 || len(value) > 256 || strings.ContainsAny(key, " \r\n\x00") || strings.ContainsAny(value, " \r\n\x00") {
+			return nil, fmt.Errorf("source_indices keys and values must be nonempty index names")
+		}
+		if _, exists := out[key]; exists {
+			return nil, fmt.Errorf("source_indices contains a duplicate source")
+		}
+		out[key] = value
+	}
+	return out, nil
+}
+
 func aggregateEventsRequest(body api.AggregateEventsRequest) (service.AggregateEventsRequest, error) {
 	if body.Limit != nil && (*body.Limit < 1 || *body.Limit > 1000) {
 		return service.AggregateEventsRequest{}, fmt.Errorf("limit must be between 1 and 1000")
@@ -292,11 +318,15 @@ func aggregateEventsRequest(body api.AggregateEventsRequest) (service.AggregateE
 	if err != nil {
 		return service.AggregateEventsRequest{}, err
 	}
+	sourceIndices, err := sourceIndicesFromAPI(body.SourceIndices)
+	if err != nil {
+		return service.AggregateEventsRequest{}, err
+	}
 	request := service.AggregateEventsRequest{
 		CommonFilter: commonFilter,
 		Sources:      valueOrEmpty(body.Sources), TimeRange: timeRange,
 		Filter: strings.TrimSpace(stringValue(body.Filter)), GroupBy: trimmedValues(&body.GroupBy),
-		Limit: intValue(body.Limit),
+		Limit: intValue(body.Limit), SourceIndices: sourceIndices,
 	}
 	if body.FilterLanguage != nil {
 		request.FilterLanguage = string(*body.FilterLanguage)

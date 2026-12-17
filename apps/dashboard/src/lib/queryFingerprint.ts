@@ -6,6 +6,7 @@ export function filterFingerprint(
   interval: TimeInterval,
   queueSource: QueueSource = DEFAULT_QUEUE_SOURCE,
   groupValues: (string | null)[] = [],
+  sourceIndices: Record<string, string> = {},
 ): string {
-  return `${pdql.trim()}\n${JSON.stringify(interval)}\n${queueSource}\n${JSON.stringify(groupValues)}`
+  return `${pdql.trim()}\n${JSON.stringify(interval)}\n${queueSource}\n${JSON.stringify(groupValues)}\n${JSON.stringify(sourceIndices)}`
 }

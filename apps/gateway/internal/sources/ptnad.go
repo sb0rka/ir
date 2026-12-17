@@ -23,8 +23,11 @@ const (
 func ptnadDefinition() Definition {
 	return Definition{
 		Code: PTNAD, CredentialSelector: PTNADCookie,
-		Load: loadPTNAD, DecodeAccess: func(fields map[string]string) (capability.Access, error) {
-			cookie, err := ptnadCookie(fields)
+		Load: loadPTNAD, DecodeAccess: func(config SourceConfig) (capability.Access, error) {
+			if len(config.Indexes) > 0 {
+				return capability.Access{}, errors.New("pt-nad does not accept an indexes list")
+			}
+			cookie, err := ptnadCookie(config.Fields)
 			return capability.Access{Cookie: cookie}, err
 		},
 	}

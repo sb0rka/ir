@@ -34,8 +34,10 @@ import {
 import {
   getConnectedSourceRevision,
   loadConnectedSourceCodes,
+  loadConnectedSources,
   subscribeConnectedSources,
 } from '../api/connectedSources'
+import type { ProjectSource } from '../api/integrations'
 import { loadEventFields } from '../api/eventFields'
 import { filterFingerprint } from '../lib/queryFingerprint'
 import {
@@ -64,7 +66,7 @@ import {
   intervalButtonLabel,
   type TimeInterval,
 } from './time-interval'
-import { Button, Chip, SegmentedControl } from './ui'
+import { Button, Chip, SegmentedControl, Select } from './ui'
 
 const DEMO_DAY_LABEL = '23.10.2025 весь день'
 const SECTION_LABELS: { id: ActiveSection; label: string }[] = [
@@ -217,6 +219,62 @@ function AddedFilterToggle({
   )
 }
 
+function useProjectSources(): ProjectSource[] {
+  const revision = useSyncExternalStore(
+    subscribeConnectedSources,
+    getConnectedSourceRevision,
+    getConnectedSourceRevision,
+  )
+  const [sources, setSources] = useState<ProjectSource[]>([])
+  useEffect(() => {
+    let cancelled = false
+    void loadConnectedSources()
+      .then((next) => {
+        if (!cancelled) setSources(next)
+      })
+      .catch(() => {
+        if (!cancelled) setSources([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [revision])
+  return sources
+}
+
+function SourceIndexPicker({
+  sources,
+  selected,
+  onChange,
+}: {
+  sources: ProjectSource[]
+  selected: Record<string, string>
+  onChange: (sourceCode: string, indexName: string) => void
+}) {
+  const choices = sources.filter((source) => (source.configured_indices?.length ?? 0) > 0)
+  if (choices.length === 0) return null
+  return (
+    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Индекс источника">
+      {choices.map((source) => {
+        const options = source.configured_indices ?? []
+        const current = selected[source.code]
+        const value = current && options.includes(current) ? current : options[0]
+        return (
+          <Select
+            key={source.code}
+            aria-label={`Индекс ${source.code}`}
+            className="w-56"
+            size="md"
+            value={value}
+            options={options.map((name) => ({ value: name, label: name }))}
+            onChange={(indexName) => onChange(source.code, indexName)}
+          />
+        )
+      })}
+    </div>
+  )
+}
+
 function useConnectedSources(): ReadonlySet<string> | null {
   const revision = useSyncExternalStore(
     subscribeConnectedSources,
@@ -297,6 +355,9 @@ export function QueryComposer({
   eventSources,
   onEventQueryChange,
   connectedSources = null,
+  projectSources = [],
+  sourceIndices = {},
+  onSourceIndexChange,
 }: {
   pdql: string
   timeInterval: TimeInterval
@@ -316,6 +377,9 @@ export function QueryComposer({
   eventSources?: EventSourceMeta[]
   onEventQueryChange?: (query: EventQuery) => void
   connectedSources?: ReadonlySet<string> | null
+  projectSources?: ProjectSource[]
+  sourceIndices?: Record<string, string>
+  onSourceIndexChange?: (sourceCode: string, indexName: string) => void
 }) {
   const loadFields = usePdqlStore((s) => s.loadFields)
   const fields = usePdqlStore((s) => s.fields)
@@ -369,8 +433,8 @@ export function QueryComposer({
   const columns = chips.filter((chip) => chip.kind === 'column')
   const groups = chips.filter((chip) => chip.kind === 'group')
   const stale = eventsMode
-    ? eventQueryFingerprint(eventQuery, timeInterval, groupValues, knownSources) !== executedFingerprint
-    : filterFingerprint(pdql, timeInterval, queueSource, groupValues) !== executedFingerprint
+    ? eventQueryFingerprint(eventQuery, timeInterval, groupValues, knownSources, sourceIndices) !== executedFingerprint
+    : filterFingerprint(pdql, timeInterval, queueSource, groupValues, sourceIndices) !== executedFingerprint
   const parseError = eventsMode ? (described?.error ?? null) : parseErrorText(parsed)
   const preview = eventsMode ? eventQueryLine(eventQuery, knownSources, groupValues) : pdql
   const addFields = !eventsMode
@@ -507,6 +571,9 @@ export function QueryComposer({
             onChange={onQueueSourceChange}
           />
         )}
+        {(queueSource === 'events' || queueSource === 'entities') && onSourceIndexChange && (
+          <SourceIndexPicker sources={projectSources} selected={sourceIndices} onChange={onSourceIndexChange} />
+        )}
         {headerEnd}
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -630,6 +697,7 @@ export function QueryComposer({
                       entry.timeInterval,
                       entry.queueSource,
                       entry.groupValues,
+                      entry.sourceIndices,
                     )}
                     type="button"
                     className="flex w-full flex-col items-start gap-0.5 px-3 py-2 text-left hover:bg-surface-3"
@@ -795,7 +863,17 @@ export function GlobalQueryComposer() {
     queueSource === 'events' || (queueSource === 'entities' && eventQueryHasEntityScope(eventQuery)),
   )
   const connectedSources = useConnectedSources()
+  const projectSources = useProjectSources()
+  const sourceIndices = useAppStore((s) => s.sourceIndices)
+  const setQueueSourceIndex = useAppStore((s) => s.setQueueSourceIndex)
   useCoerceQueueSource(queueSource, connectedSources, setQueueSource)
+  useEffect(() => {
+    for (const source of projectSources) {
+      const allowed = source.configured_indices ?? []
+      if (allowed.length === 0 || allowed.includes(sourceIndices[source.code] ?? '')) continue
+      setQueueSourceIndex(source.code, allowed[0]!)
+    }
+  }, [projectSources, sourceIndices, setQueueSourceIndex])
 
   return (
     <QueryComposer
@@ -816,6 +894,9 @@ export function GlobalQueryComposer() {
       eventSources={eventSources}
       onEventQueryChange={setEventQuery}
       connectedSources={connectedSources}
+      projectSources={projectSources}
+      sourceIndices={sourceIndices}
+      onSourceIndexChange={setQueueSourceIndex}
     />
   )
 }
@@ -836,9 +917,21 @@ export function ContextQueryComposer({
       (queue.queueSource === 'entities' && eventQueryHasEntityScope(eventQuery)),
   )
   const connectedSources = useConnectedSources()
+  const projectSources = useProjectSources()
   useCoerceQueueSource(queue.queueSource, connectedSources, (queueSource) => {
     setContextQueue(investigationId, { queueSource, sourceErrors: [] })
   })
+  useEffect(() => {
+    let next = queue.sourceIndices
+    let changed = false
+    for (const source of projectSources) {
+      const allowed = source.configured_indices ?? []
+      if (allowed.length === 0 || allowed.includes(next[source.code] ?? '')) continue
+      next = { ...next, [source.code]: allowed[0]! }
+      changed = true
+    }
+    if (changed) setContextQueue(investigationId, { sourceIndices: next })
+  }, [projectSources, queue.sourceIndices, investigationId, setContextQueue])
 
   return (
     <QueryComposer
@@ -853,6 +946,12 @@ export function ContextQueryComposer({
       eventQuery={eventQuery}
       eventSources={eventSources}
       onEventQueryChange={(next) => setContextQueue(investigationId, { eventQuery: next })}
+      projectSources={projectSources}
+      sourceIndices={queue.sourceIndices}
+      onSourceIndexChange={(sourceCode, indexName) => {
+        if (queue.sourceIndices[sourceCode] === indexName) return
+        setContextQueue(investigationId, { sourceIndices: { ...queue.sourceIndices, [sourceCode]: indexName } })
+      }}
       headerEnd={
         <>
           <AddedFilterToggle

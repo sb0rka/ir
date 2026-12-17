@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseConfiguration, setSourceField } from './configuration'
+import { beautifyConfiguration, parseConfiguration, setSourceField } from './configuration'
 
 describe('source JSON configuration', () => {
   it('preserves names and string values including whitespace and prototype names', () => {
@@ -30,17 +30,35 @@ describe('source JSON configuration', () => {
   })
   it('sets and clears one source field without changing the others', () => {
     const raw = '[{"name":"wazuh","username":"reader","password":"secret"},{"name":"pt-nad","sessionid":"nad"}]'
-    const updated = setSourceField(raw, 'wazuh', 'index', 'bench-events-*')
-    expect(parseConfiguration(updated).wazuh.index).toBe('bench-events-*')
+    const updated = setSourceField(raw, 'wazuh', 'note', 'bench')
+    expect(parseConfiguration(updated).wazuh.note).toBe('bench')
     expect(parseConfiguration(updated).wazuh.password).toBe('secret')
     expect(parseConfiguration(updated)['pt-nad'].sessionid).toBe('nad')
-    const cleared = setSourceField(updated, 'wazuh', 'index', '')
-    expect(parseConfiguration(cleared).wazuh.index).toBeUndefined()
+    const cleared = setSourceField(updated, 'wazuh', 'note', '')
+    expect(parseConfiguration(cleared).wazuh.note).toBeUndefined()
     expect(parseConfiguration(cleared).wazuh.username).toBe('reader')
   })
+  it('accepts an indexes array and rejects an ambiguous mix with the legacy index field', () => {
+    const parsed = parseConfiguration('[{"name":"wazuh","username":"reader","indexes":[{"name":" wazuh-alerts-* ","document_id_field":"_id"},{"name":"bench-events-otrf-apt29-day1","document_id_field":"id"}]}]')
+    expect(parsed.wazuh.username).toBe('reader')
+    expect(parsed.wazuh.index).toBeUndefined()
+    expect(() => parseConfiguration('[{"name":"wazuh","index":"bench-events-*","document_id_field":"id"}]')).toThrow('не соответствует')
+    expect(() => parseConfiguration('[{"name":"wazuh","index":"a","indexes":[{"name":"b"}]}]')).toThrow('вместе')
+    expect(() => parseConfiguration('[{"name":"wazuh","indexes":[]}]')).toThrow('пустым')
+    expect(() => parseConfiguration('[{"name":"wazuh","indexes":[{"name":"a"},{"name":"a"}]}]')).toThrow('повторяющееся имя индекса')
+    expect(() => parseConfiguration('[{"name":"wazuh","indexes":[{"name":"a","extra":"x"}]}]')).toThrow('только name')
+  })
+  it('pretty-prints a valid configuration with two-space indentation', () => {
+    const raw = '[{"name":"wazuh","username":"reader","indexes":[{"name":"wazuh-alerts-*","document_id_field":"_id"}]}]'
+    const pretty = beautifyConfiguration(raw)
+    expect(pretty).toBe(JSON.stringify(JSON.parse(raw), null, 2))
+    expect(pretty).toContain('\n  {')
+    expect(parseConfiguration(pretty).wazuh.username).toBe('reader')
+    expect(() => beautifyConfiguration('[{"name":"wazuh","index":"a"}]')).toThrow('не соответствует')
+  })
   it('rejects an unknown source, the name key, and a duplicate document', () => {
-    expect(() => setSourceField('[{"name":"wazuh","username":"a"}]', 'other', 'index', 'x')).toThrow('Источник не найден')
+    expect(() => setSourceField('[{"name":"wazuh","username":"a"}]', 'other', 'note', 'x')).toThrow('Источник не найден')
     expect(() => setSourceField('[{"name":"wazuh","username":"a"}]', 'wazuh', 'name', 'other')).toThrow('Нельзя менять имя источника')
-    expect(() => setSourceField('[{"name":"wazuh","a":"1","a":"2"}]', 'wazuh', 'index', 'x')).toThrow('повторяющийся ключ')
+    expect(() => setSourceField('[{"name":"wazuh","a":"1","a":"2"}]', 'wazuh', 'note', 'x')).toThrow('повторяющийся ключ')
   })
 })

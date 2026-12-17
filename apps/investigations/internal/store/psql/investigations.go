@@ -2,6 +2,7 @@ package psql
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -26,18 +27,31 @@ const investigationSelect = `
 	       (SELECT count(*)::int FROM edges e WHERE e.investigation_id=i.id AND e.status='proposed'),
 	       (SELECT count(*)::int FROM graph_nodes n WHERE n.investigation_id=i.id),
 	       (SELECT count(*)::int FROM hypotheses h WHERE h.investigation_id=i.id AND h.is_deleted=false),
-	       i.agent_runs
+	       i.agent_runs, i.source_indices
 	  FROM investigations i`
 
 func scanInvestigation(row pgx.Row) (model.Investigation, error) {
 	var out model.Investigation
+	var indices []byte
 	err := row.Scan(&out.ID, &out.ProjectID, &out.ParentID, &out.Title, &out.Description,
 		&out.Status, &out.Severity, &out.Verdict, &out.VerdictReason, &out.Confidence,
 		&out.Origin, &out.OriginRef, &out.Version, &out.CreatedAt, &out.UpdatedAt, &out.ClosedAt,
 		&out.WorkspaceIDs, &out.Counters.Children, &out.Counters.Findings, &out.Counters.Sessions, &out.Counters.Events,
 		&out.Counters.Entities, &out.Counters.ProposedEdges, &out.Counters.Nodes, &out.Counters.Hypotheses,
-		&out.Counters.Agents)
-	return out, err
+		&out.Counters.Agents, &indices)
+	if err != nil {
+		return out, err
+	}
+	out.SourceIndices = map[string]string{}
+	if len(indices) > 0 && string(indices) != "null" {
+		if err := json.Unmarshal(indices, &out.SourceIndices); err != nil {
+			return model.Investigation{}, fmt.Errorf("decode source indices: %w", err)
+		}
+	}
+	if out.SourceIndices == nil {
+		out.SourceIndices = map[string]string{}
+	}
+	return out, nil
 }
 
 func investigationTx(ctx context.Context, tx pgx.Tx, projectID, investigationID string) (model.Investigation, error) {
@@ -67,11 +81,19 @@ func (d *DB) CreateInvestigation(ctx context.Context, inv model.InvestigationNew
 		}
 	}
 
+	indices := inv.SourceIndices
+	if indices == nil {
+		indices = map[string]string{}
+	}
+	encodedIndices, err := json.Marshal(indices)
+	if err != nil {
+		return model.Investigation{}, fmt.Errorf("encode source indices: %w", err)
+	}
 	var id string
 	err = tx.QueryRow(ctx, `
-		INSERT INTO investigations (project_id,title,description,severity,parent_id,origin)
-		VALUES ($1,$2,$3,$4,$5::uuid,'analyst') RETURNING id::text
-	`, inv.ProjectID, inv.Title, inv.Description, inv.Severity, inv.ParentID).Scan(&id)
+		INSERT INTO investigations (project_id,title,description,severity,parent_id,origin,source_indices)
+		VALUES ($1,$2,$3,$4,$5::uuid,'analyst',$6::jsonb) RETURNING id::text
+	`, inv.ProjectID, inv.Title, inv.Description, inv.Severity, inv.ParentID, encodedIndices).Scan(&id)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation {

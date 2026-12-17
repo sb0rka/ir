@@ -110,7 +110,7 @@ func (provider *Provider) AggregateEvents(ctx context.Context, access capability
 		}
 		return 0
 	}
-	scope, err := indexScope(access)
+	scope, err := resolveIndexScope(access, request.Index)
 	if err != nil {
 		return page, err
 	}

@@ -60,23 +60,30 @@ func (service *Service) ListSources(ctx context.Context, access ProjectAccess, a
 	requestCtx, cancel := context.WithTimeout(ctx, service.requestTimeout)
 	defer cancel()
 	type probeResult struct {
-		index  int
-		status string
+		index   int
+		status  string
+		indices []string
 	}
 	results := make(chan probeResult, len(items))
 	for index := range items {
 		index := index
 		go func() {
 			key := credentialKey{projectID: access.ProjectID, sourceCode: items[index].Code}
+			provider, ok := service.registry.Provider(items[index].Code)
+			var names []string
+			if ok {
+				if credentials, credErr := service.loadCredentials(requestCtx, access, provider); credErr == nil {
+					names = configuredIndexNames(credentials.access.Indices)
+				}
+			}
 			if !refresh {
 				if status, ok := service.cachedSourceStatus(key); ok {
-					results <- probeResult{index: index, status: status}
+					results <- probeResult{index: index, status: status, indices: names}
 					return
 				}
 			}
-			provider, ok := service.registry.Provider(items[index].Code)
 			if !ok || provider.Prober == nil {
-				results <- probeResult{index: index, status: "offline"}
+				results <- probeResult{index: index, status: "offline", indices: names}
 				return
 			}
 			status := "offline"
@@ -90,14 +97,26 @@ func (service *Service) ListSources(ctx context.Context, access ProjectAccess, a
 			} else if requestCtx.Err() == nil {
 				service.cacheSourceStatus(key, status)
 			}
-			results <- probeResult{index: index, status: status}
+			results <- probeResult{index: index, status: status, indices: names}
 		}()
 	}
 	for range items {
 		result := <-results
 		items[result.index].Status = result.status
+		items[result.index].ConfiguredIndices = result.indices
 	}
 	return items
+}
+
+func configuredIndexNames(scopes []capability.IndexScope) []string {
+	if len(scopes) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(scopes))
+	for _, scope := range scopes {
+		names = append(names, scope.Pattern)
+	}
+	return names
 }
 
 func (service *Service) cachedSourceStatus(key credentialKey) (string, bool) {

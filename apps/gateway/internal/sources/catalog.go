@@ -14,7 +14,19 @@ type Definition struct {
 	Code               string
 	CredentialSelector string
 	Load               func(defaultTimeout time.Duration) (ConfiguredSource, bool, error)
-	DecodeAccess       func(fields map[string]string) (capability.Access, error)
+	DecodeAccess       func(config SourceConfig) (capability.Access, error)
+}
+
+// IndexConfig is one allowlisted index from the project secret.
+type IndexConfig struct {
+	Name            string
+	DocumentIDField string
+}
+
+// SourceConfig is one source object: string fields plus an optional indexes array.
+type SourceConfig struct {
+	Fields  map[string]string
+	Indexes []IndexConfig
 }
 
 type BuildOptions struct {
@@ -112,6 +124,15 @@ func (catalog *Catalog) Build(configured map[string]ConfiguredSource, options Bu
 
 // ResolveCredentials gives each decoder only its own source object from the snapshot.
 func (catalog *Catalog) ResolveCredentials(configuration map[string]map[string]string, selectors ...string) (map[string]capability.Access, error) {
+	records := make(map[string]SourceConfig, len(configuration))
+	for name, fields := range configuration {
+		records[name] = SourceConfig{Fields: fields}
+	}
+	return catalog.ResolveConfiguration(records, selectors...)
+}
+
+// ResolveConfiguration decodes string fields and the indexes allowlist for each selector.
+func (catalog *Catalog) ResolveConfiguration(configuration map[string]SourceConfig, selectors ...string) (map[string]capability.Access, error) {
 	result := make(map[string]capability.Access, len(selectors))
 	for _, selector := range selectors {
 		definition, exists := catalog.bySelector[selector]

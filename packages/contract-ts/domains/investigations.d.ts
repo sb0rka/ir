@@ -239,6 +239,10 @@ export interface components {
             version: number;
             /** @description SOM workspaces linked to this investigation. */
             som_workspace_ids: string[];
+            /** @description Index name or pattern selected for each source when this case was opened. Gateway searches for the case should use the same map. */
+            source_indices?: {
+                [key: string]: string;
+            };
             /** @description Size of the case at a glance, so the list does not need a query per row. */
             counters: {
                 /** @description Direct child investigations. Hypotheses are not counted here. */
@@ -412,6 +416,10 @@ export interface components {
             severity?: components["schemas"]["Severity"];
             /** @description SOM workspaces to link to the new investigation. */
             som_workspace_ids: string[];
+            /** @description Index name or pattern to use for each source. A child case inherits the parent map when this field is omitted. */
+            source_indices?: {
+                [key: string]: string;
+            };
         };
         /** @description Fields to change. Anything omitted stays as it is; `version` is always required so concurrent edits cannot overwrite each other silently. */
         InvestigationPatch: {

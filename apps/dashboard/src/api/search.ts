@@ -52,6 +52,14 @@ type FindingsBody = Gw['schemas']['SearchFindingsRequest']
 type FindingKind = Gw['schemas']['FindingKind']
 type EventsBody = Gw['schemas']['SearchEventsRequest']
 type AggregateBody = Gw['schemas']['AggregateEventsRequest']
+
+function withSourceIndices<T extends EventsBody | AggregateBody>(
+  body: T,
+  sourceIndices?: Record<string, string>,
+): T {
+  if (!sourceIndices || Object.keys(sourceIndices).length === 0) return body
+  return { ...body, source_indices: sourceIndices }
+}
 type Capability = Gw['schemas']['Capability']
 
 /** Gateway search endpoints accept at most 100 records per request. */
@@ -306,16 +314,17 @@ async function aggregateEventsQueue(
   ast: QueryAst,
   timeInterval: TimeInterval,
   allowedSources: string[],
+  sourceIndices?: Record<string, string>,
 ): Promise<{ groups: EventGroupItem[]; sourceErrors: string[] }> {
   const parts = astToEventAggregate(ast)
   if (!parts) return { groups: [], sourceErrors: [] }
-  const body: AggregateBody = {
+  const body: AggregateBody = withSourceIndices({
     time_range: resolve(timeInterval),
     // SIEM PDQL semantics: after group(), limit(N) bounds the number of groups.
     limit: effectiveQueueLimit(ast),
     sources: allowedSources,
     group_by: parts.group_by,
-  }
+  }, sourceIndices)
   if (parts.filter) body.filter = parts.filter
   if (parts.sort) body.sort = parts.sort
   const { data, error, response } = await gatewayClient.POST('/api/v1/events/aggregate', {
@@ -497,6 +506,7 @@ function finishEntityQueue(
 async function searchEntitiesQueue(
   ast: QueryAst,
   timeInterval: TimeInterval,
+  sourceIndices?: Record<string, string>,
 ): Promise<QueueSearchResult> {
   const sources = await capableSources('events')
   const allowedSources = sources.defaults.length ? sources.defaults : sources.available
@@ -516,11 +526,11 @@ async function searchEntitiesQueue(
 
   const limit = effectiveQueueLimit(ast)
   const { pageLimit, maxPages } = pagePlan(limit)
-  const body: EventsBody = {
+  const body: EventsBody = withSourceIndices({
     time_range: resolve(timeInterval),
     limit: pageLimit,
     sources: allowedSources,
-  }
+  }, sourceIndices)
   if (eventParts.filter) body.filter = eventParts.filter
   if (gatewayEntities.length) body.entities = gatewayEntities
 
@@ -587,6 +597,7 @@ async function searchEventsQueue(
   ast: QueryAst,
   timeInterval: TimeInterval,
   groupValues?: (string | null)[],
+  sourceIndices?: Record<string, string>,
 ): Promise<QueueSearchResult> {
   const sources = await capableSources('events')
   const parts = astToEventSearch(ast, groupValues)
@@ -623,7 +634,7 @@ async function searchEventsQueue(
   const sourceErrors: string[] = []
   let eventGroups: EventGroupItem[] = []
   if (hasGroups) {
-    const aggregated = await aggregateEventsQueue(ast, timeInterval, allowedSources)
+    const aggregated = await aggregateEventsQueue(ast, timeInterval, allowedSources, sourceIndices)
     eventGroups = aggregated.groups
     sourceErrors.push(...aggregated.sourceErrors)
     if (!parts.group_by) {
@@ -648,6 +659,7 @@ async function searchEventsQueue(
     body.group_by = parts.group_by
     body.group_values = parts.group_values
   }
+  if (sourceIndices && Object.keys(sourceIndices).length > 0) body.source_indices = sourceIndices
 
   const events: Gw['schemas']['Event'][] = []
   const gatewayEntities: Gw['schemas']['Entity'][] = []
@@ -689,6 +701,7 @@ async function searchEventQuery(
   timeInterval: TimeInterval,
   groupValues: (string | null)[] | undefined,
   sourcesMeta: EventSourceMeta[],
+  sourceIndices?: Record<string, string>,
 ): Promise<QueueSearchResult> {
   const sources = await capableSources('events')
   const described = describeEventQuery(query, sourcesMeta, groupValues)
@@ -733,12 +746,12 @@ async function searchEventQuery(
         }
       : undefined
   if (described.aggregateGroupBy && described.language) {
-    const aggregate: AggregateBody = {
+    const aggregate: AggregateBody = withSourceIndices({
       time_range: resolve(timeInterval),
       limit: described.limit,
       sources: allowed,
       group_by: described.aggregateGroupBy,
-    }
+    }, sourceIndices)
     if (commonFilter) aggregate.common_filter = commonFilter
     if (described.language) aggregate.filter_language = described.language
     if (described.filter) aggregate.filter = described.filter
@@ -780,6 +793,7 @@ async function searchEventQuery(
     body.group_by = described.group_by
     body.group_values = described.group_values
   }
+  if (sourceIndices && Object.keys(sourceIndices).length > 0) body.source_indices = sourceIndices
 
   const events: Gw['schemas']['Event'][] = []
   const gatewayEntities: Gw['schemas']['Entity'][] = []
@@ -821,6 +835,7 @@ async function searchEntitiesFromEventQuery(
   timeInterval: TimeInterval,
   groupValues: (string | null)[] | undefined,
   sourcesMeta: EventSourceMeta[],
+  sourceIndices?: Record<string, string>,
 ): Promise<QueueSearchResult> {
   const sources = await capableSources('events')
   const described = describeEventQuery(query, sourcesMeta, groupValues)
@@ -873,6 +888,7 @@ async function searchEntitiesFromEventQuery(
     body.group_by = described.group_by
     body.group_values = described.group_values
   }
+  if (sourceIndices && Object.keys(sourceIndices).length > 0) body.source_indices = sourceIndices
 
   const sourceErrors: string[] = []
   const events: Gw['schemas']['Event'][] = []
@@ -904,28 +920,29 @@ export async function searchQueue(
   queueSource: QueueSource = DEFAULT_QUEUE_SOURCE,
   groupValues?: (string | null)[],
   eventQuery?: EventQuery,
+  sourceIndices?: Record<string, string>,
 ): Promise<QueueSearchResult> {
   if (queueSource === 'entities' && eventQuery && eventQueryHasEntityScope(eventQuery)) {
     const sourcesMeta = await loadEventFields()
     const effective = eventTimeInterval(eventQuery, timeInterval, sourcesMeta)
     const rewritten = JSON.stringify(effective) !== JSON.stringify(timeInterval)
-    const result = await searchEntitiesFromEventQuery(eventQuery, effective, groupValues, sourcesMeta)
+    const result = await searchEntitiesFromEventQuery(eventQuery, effective, groupValues, sourcesMeta, sourceIndices)
     return rewritten ? { ...result, effectiveTimeInterval: effective } : result
   }
   if (queueSource === 'events' && eventQuery) {
     const sourcesMeta = await loadEventFields()
     const effective = eventTimeInterval(eventQuery, timeInterval, sourcesMeta)
     const rewritten = JSON.stringify(effective) !== JSON.stringify(timeInterval)
-    const result = await searchEventQuery(eventQuery, effective, groupValues, sourcesMeta)
+    const result = await searchEventQuery(eventQuery, effective, groupValues, sourcesMeta, sourceIndices)
     return rewritten ? { ...result, effectiveTimeInterval: effective } : result
   }
   const { interval: effective, rewritten } = timeIntervalFromAst(ast, timeInterval)
   if (queueSource === 'events') {
-    const result = await searchEventsQueue(ast, effective, groupValues)
+    const result = await searchEventsQueue(ast, effective, groupValues, sourceIndices)
     return rewritten ? { ...result, effectiveTimeInterval: effective } : result
   }
   if (queueSource === 'entities') {
-    const result = await searchEntitiesQueue(ast, effective)
+    const result = await searchEntitiesQueue(ast, effective, sourceIndices)
     return rewritten ? { ...result, effectiveTimeInterval: effective } : result
   }
   const chips = astToFilterChips(ast)

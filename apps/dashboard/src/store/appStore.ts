@@ -136,6 +136,7 @@ export const emptyContextQueue: ContextQueueState = {
   pdql: DEFAULT_QUEUE_PDQL,
   timeInterval: DEFAULT_TIME_INTERVAL,
   queueSource: DEFAULT_QUEUE_SOURCE,
+  sourceIndices: {},
   groupValues: [],
   eventGroups: [],
   executedFingerprint: null,
@@ -322,13 +323,13 @@ function pushQueryHistory(
   entry: QueryHistoryEntry,
 ): QueryHistoryEntry[] {
   const key =
-    filterFingerprint(entry.pdql, entry.timeInterval, entry.queueSource, entry.groupValues) +
+    filterFingerprint(entry.pdql, entry.timeInterval, entry.queueSource, entry.groupValues, entry.sourceIndices) +
     (entry.eventQuery ? `\n${JSON.stringify(entry.eventQuery)}` : '')
   return [
     entry,
     ...history.filter(
       (item) =>
-        filterFingerprint(item.pdql, item.timeInterval, item.queueSource, item.groupValues) +
+        filterFingerprint(item.pdql, item.timeInterval, item.queueSource, item.groupValues, item.sourceIndices) +
           (item.eventQuery ? `\n${JSON.stringify(item.eventQuery)}` : '') !==
         key,
     ),
@@ -346,6 +347,8 @@ interface AppState {
   eventQuery: EventQuery
   queueSourceErrors: string[]
   queueSource: QueueSource
+  /** Selected index name or pattern per source code. */
+  sourceIndices: Record<string, string>
   /** Last executed table results per QueueSource for tab switches without refetch. */
   queueSourceCache: Partial<Record<QueueSource, QueueSourceResultSnapshot>>
   groupValues: (string | null)[]
@@ -431,6 +434,7 @@ interface AppState {
   setDisplayTimeZone: (display: DisplayZone) => void
   setWorkingTimeZone: (timeZone: string) => void
   setQueueSource: (source: QueueSource) => void
+  setQueueSourceIndex: (sourceCode: string, indexName: string) => void
   applyQueueHistory: (entry: QueryHistoryEntry) => void
   selectGroupValue: (investigationId: string | null, value: string | null) => void
   clearGroupSelection: (investigationId: string | null) => void
@@ -830,6 +834,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   eventQuery: emptyEventQuery(),
   queueSourceErrors: [],
   queueSource: DEFAULT_QUEUE_SOURCE,
+  sourceIndices: {},
   queueSourceCache: {},
   groupValues: [],
   eventGroups: [],
@@ -938,6 +943,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (state.queueSource === queueSource) return
     set(swapGlobalQueueSource(state, queueSource))
   },
+  setQueueSourceIndex: (sourceCode, indexName) => {
+    const state = get()
+    if (state.sourceIndices[sourceCode] === indexName) return
+    set({
+      sourceIndices: { ...state.sourceIndices, [sourceCode]: indexName },
+      executedFingerprint: null,
+      queueSourceCache: {},
+      selectedAlertIds: [],
+    })
+  },
   applyQueueHistory: (entry) => {
     const nextSource = entry.queueSource ?? DEFAULT_QUEUE_SOURCE
     const eventQuery =
@@ -949,6 +964,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       eventQuery,
       timeInterval: entry.timeInterval,
       groupValues: entry.groupValues ?? [],
+      sourceIndices: entry.sourceIndices ?? get().sourceIndices,
+      executedFingerprint: null,
+      queueSourceCache: {},
     })
   },
   selectGroupValue: (investigationId, value) => {
@@ -1075,7 +1093,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ queueLoading: true, lastError: null, mockSources: [], groupValues, queueSourceErrors: [] })
       try {
         const fields = await loadEventFields()
-        const result = await searchQueue(describeEventQuery(eventQuery).nativeAst ?? defaultQuery(), timeInterval, source, groupValues, eventQuery)
+        const result = await searchQueue(describeEventQuery(eventQuery).nativeAst ?? defaultQuery(), timeInterval, source, groupValues, eventQuery, get().sourceIndices)
         const hosts = new Set(get().filterValueOptions.host ?? [])
         const ips = new Set(get().filterValueOptions.ip ?? [])
         for (const entity of Object.values(result.entities)) {
@@ -1084,7 +1102,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         const effectiveTime = result.effectiveTimeInterval ?? timeInterval
         if (!still()) return
-        const executedFingerprint = eventQueryFingerprint(eventQuery, effectiveTime, groupValues, fields)
+        const executedFingerprint = eventQueryFingerprint(eventQuery, effectiveTime, groupValues, fields, get().sourceIndices)
         const snapshot: QueueSourceResultSnapshot = {
           alerts: result.alerts,
           correlations: result.correlations,
@@ -1104,6 +1122,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             timeInterval: effectiveTime,
             queueSource: source,
             groupValues,
+            sourceIndices: get().sourceIndices,
           }),
           alerts: result.alerts,
           correlations: result.correlations,
@@ -1150,7 +1169,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!still()) return
     set({ queueLoading: true, lastError: null, mockSources: [], groupValues })
     try {
-      const result = await searchQueue(parsed.ast, timeInterval, queueSource, groupValues)
+      const result = await searchQueue(parsed.ast, timeInterval, queueSource, groupValues, undefined, get().sourceIndices)
       const hosts = new Set(get().filterValueOptions.host ?? [])
       const ips = new Set(get().filterValueOptions.ip ?? [])
       for (const e of Object.values(result.entities)) {
@@ -1161,7 +1180,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!still()) return
       const canonical = serialize(withExplicitLimit(parsed.ast))
       const effectiveTime = result.effectiveTimeInterval ?? timeInterval
-      const executedFingerprint = filterFingerprint(canonical, effectiveTime, queueSource, groupValues)
+      const executedFingerprint = filterFingerprint(canonical, effectiveTime, queueSource, groupValues, get().sourceIndices)
       const snapshot: QueueSourceResultSnapshot = {
         alerts: result.alerts,
         correlations: result.correlations,
@@ -1182,6 +1201,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           timeInterval: effectiveTime,
           queueSource,
           groupValues,
+          sourceIndices: get().sourceIndices,
         }),
         alerts: result.alerts,
         correlations: result.correlations,
@@ -1218,7 +1238,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       const bundle = await loadInvestigationBundle(id, keep)
       // Re-read after await: view/selection can change while the bundle is in flight.
       const latest = get().investigations[id] ?? keep
-      set({ ...applyBundle(get, bundle, latest), investigationLoading: false })
+      const indices = bundle.investigation.sourceIndices ?? {}
+      const queued = get().contextQueue[id] ?? emptyContextQueue
+      set({
+        ...applyBundle(get, bundle, latest),
+        investigationLoading: false,
+        contextQueue: Object.keys(indices).length === 0 ? get().contextQueue : {
+          ...get().contextQueue,
+          [id]: { ...queued, sourceIndices: { ...indices, ...queued.sourceIndices } },
+        },
+      })
       void get().loadHypotheses(id)
     } catch (err) {
       set({ investigationLoading: false, lastError: errorMessage(err) })
@@ -1371,7 +1400,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Close queue chrome immediately; create+seed+bundle continue in background.
     set({ selectedAlertIds: [], inspectedQueueItem: null, lastError: null })
     try {
-      const created = await createInvestigation({ title: trimmed, severity })
+      const created = await createInvestigation({ title: trimmed, severity, sourceIndices: snapshot.sourceIndices })
       const refs = contextRefsFromIds(
         ids,
         alerts,
@@ -1388,6 +1417,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             timeInterval: snapshot.timeInterval,
             queueSource: snapshot.queueSource,
             groupValues: snapshot.groupValues,
+            sourceIndices: snapshot.sourceIndices,
           },
         )
         await addContext(created.id, { ...refs, seed: true, ...contextRequestOptions(options) })
@@ -1410,6 +1440,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             timeInterval: snapshot.timeInterval,
             queueSource: snapshot.queueSource,
             groupValues: snapshot.groupValues,
+            sourceIndices: snapshot.sourceIndices,
             queryHistory: snapshot.queryHistory,
           },
         },
@@ -1431,6 +1462,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         severity: parent.severity,
         parentId,
         workspaceId: parent.somWorkspaceIds?.[0],
+        sourceIndices: parent.sourceIndices,
       })
       const relatedEvents = parent.eventIds.filter((eid) =>
         get().contextEvents[eid]?.entityIds.some((x) => entityIds.includes(x)),
@@ -1456,6 +1488,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         timeInterval: get().timeInterval,
         queueSource: get().queueSource,
         groupValues: get().groupValues,
+        sourceIndices: get().sourceIndices,
         queryHistory: get().queryHistory,
       }
       const children = get().investigationChildren[parentId]
@@ -1492,6 +1525,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             timeInterval: inheritedQueue.timeInterval,
             queueSource: inheritedQueue.queueSource,
             groupValues: inheritedQueue.groupValues,
+            sourceIndices: inheritedQueue.sourceIndices ?? parent.sourceIndices ?? {},
             queryHistory: inheritedQueue.queryHistory,
           },
         },
@@ -1604,6 +1638,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     } else {
       next = { ...cur, ...patch }
     }
+    if (patch.sourceIndices && JSON.stringify(patch.sourceIndices) !== JSON.stringify(cur.sourceIndices)) {
+      next.executedFingerprint = null
+      next.sourceResults = {}
+    }
     if (patch.pdql != null && patch.groupValues == null) {
       const parsed = parseQueuePdql(next.pdql)
       if (parsed.ok) {
@@ -1668,7 +1706,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       })
       try {
         const fields = await loadEventFields()
-        const result = await searchQueue(defaultQuery(), cur.timeInterval, cur.queueSource, groupValues, eventQuery)
+        const result = await searchQueue(defaultQuery(), cur.timeInterval, cur.queueSource, groupValues, eventQuery, cur.sourceIndices)
         const hosts = new Set(get().filterValueOptions.host ?? [])
         const ips = new Set(get().filterValueOptions.ip ?? [])
         for (const entity of Object.values(result.entities)) {
@@ -1678,7 +1716,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (!still()) return false
         const latest = get().contextQueue[investigationId] ?? emptyContextQueue
         const effectiveTime = result.effectiveTimeInterval ?? cur.timeInterval
-        const executedFingerprint = eventQueryFingerprint(eventQuery, effectiveTime, groupValues, fields)
+        const executedFingerprint = eventQueryFingerprint(eventQuery, effectiveTime, groupValues, fields, cur.sourceIndices)
         const sourceSnapshot = {
           alerts: result.alerts,
           queueOrder: result.queueOrder,
@@ -1717,6 +1755,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 timeInterval: effectiveTime,
                 queueSource: cur.queueSource,
                 groupValues,
+                sourceIndices: cur.sourceIndices,
               }),
               selectedIds: [],
             },
@@ -1759,7 +1798,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
     })
     try {
-      const result = await searchQueue(parsed.ast, timeInterval, queueSource, groupValues)
+      const result = await searchQueue(parsed.ast, timeInterval, queueSource, groupValues, undefined, cur.sourceIndices)
       const hosts = new Set(get().filterValueOptions.host ?? [])
       const ips = new Set(get().filterValueOptions.ip ?? [])
       for (const e of Object.values(result.entities)) {
@@ -1774,6 +1813,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         effectiveTime,
         queueSource,
         groupValues,
+        cur.sourceIndices,
       )
       const sourceSnapshot = {
         alerts: result.alerts,
@@ -1812,6 +1852,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               timeInterval: effectiveTime,
               queueSource,
               groupValues,
+              sourceIndices: cur.sourceIndices,
             }),
             selectedIds: [],
           },

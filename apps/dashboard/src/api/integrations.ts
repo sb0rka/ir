@@ -19,6 +19,7 @@ export interface ProjectSource {
   kind: string
   status: 'online' | 'degraded' | 'offline'
   capabilities?: string[]
+  configured_indices?: string[]
 }
 
 export async function listProjectSources(

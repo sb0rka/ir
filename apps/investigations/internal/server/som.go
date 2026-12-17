@@ -155,7 +155,8 @@ func (s *Server) RunSomIssue(ctx context.Context, request som.RunSomIssueRequest
 		return nil, err
 	}
 	investigationID := request.Body.InvestigationId.String()
-	if _, err := s.db.GetInvestigation(ctx, scope.ProjectID, investigationID); err != nil {
+	investigation, err := s.db.GetInvestigation(ctx, scope.ProjectID, investigationID)
+	if err != nil {
 		return nil, storeError(err)
 	}
 	hypothesisID := ""
@@ -208,6 +209,7 @@ func (s *Server) RunSomIssue(ctx context.Context, request som.RunSomIssueRequest
 		HypothesisStatement:   hypothesisStatement,
 		HypothesisDescription: hypothesisDescription,
 		TimeZone:              timeZone,
+		SourceIndices:         investigation.SourceIndices,
 	}
 	s.fillResolvedIssueRefs(ctx, scope.ProjectID, investigationID, issue.Title+"\n"+description, &promptContext)
 	prompt := somprompt.Build(issue.Title, description, promptContext)

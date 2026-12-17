@@ -326,6 +326,7 @@ export function mapIrInvestigation(
     selectedEntityIds: extras?.selectedEntityIds ?? [],
     version: inv.version,
     somWorkspaceIds: inv.som_workspace_ids,
+    sourceIndices: inv.source_indices ?? undefined,
   }
 }
 

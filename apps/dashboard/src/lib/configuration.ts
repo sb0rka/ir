@@ -19,6 +19,43 @@ export function parseConfiguration(text: string): Record<string, Record<string, 
     }
     throw new Error('Незавершённая JSON-строка')
   }
+  const parseIndexes = (): void => {
+    whitespace()
+    if (text[offset++] !== '[') throw new Error('indexes должен быть массивом объектов')
+    whitespace()
+    const names = new Set<string>()
+    if (text[offset] !== ']') {
+      for (;;) {
+        whitespace()
+        if (text[offset++] !== '{') throw new Error('Каждый индекс должен быть JSON-объектом')
+        const item: Record<string, string> = Object.create(null) as Record<string, string>
+        whitespace()
+        if (text[offset] !== '}') {
+          for (;;) {
+            const key = string()
+            if (key !== 'name' && key !== 'document_id_field') throw new Error('В индексе допустимы только name и document_id_field')
+            if (Object.hasOwn(item, key)) throw new Error('JSON содержит повторяющийся ключ')
+            whitespace()
+            if (text[offset++] !== ':') throw new Error('После ключа ожидается двоеточие')
+            item[key] = string()
+            whitespace()
+            if (text[offset] !== ',') break
+            offset++
+          }
+        }
+        if (text[offset++] !== '}') throw new Error('Некорректный JSON-объект индекса')
+        const name = item.name?.trim() ?? ''
+        if (!name) throw new Error('У каждого индекса должно быть непустое имя')
+        if (names.has(name)) throw new Error('JSON содержит повторяющееся имя индекса')
+        names.add(name)
+        whitespace()
+        if (text[offset] !== ',') break
+        offset++
+      }
+    }
+    if (text[offset++] !== ']') throw new Error('Некорректный JSON-массив индексов')
+    if (names.size === 0) throw new Error('Список индексов не должен быть пустым')
+  }
   const sources: Record<string, Record<string, string>> = Object.create(null) as Record<string, Record<string, string>>
   whitespace()
   if (text[offset++] !== '[') throw new Error('Введите JSON-массив источников: [{"name":"источник","ключ":"значение"}]')
@@ -28,21 +65,33 @@ export function parseConfiguration(text: string): Record<string, Record<string, 
       whitespace()
       if (text[offset++] !== '{') throw new Error('Каждый источник должен быть JSON-объектом')
       const values: Record<string, string> = Object.create(null) as Record<string, string>
+      let hasIndexes = false
       whitespace()
       if (text[offset] !== '}') {
         for (;;) {
           const key = string()
-          if (Object.hasOwn(values, key)) throw new Error('JSON содержит повторяющийся ключ')
+          if (Object.hasOwn(values, key) || (key === 'indexes' && hasIndexes)) throw new Error('JSON содержит повторяющийся ключ')
           whitespace()
           if (text[offset++] !== ':') throw new Error('После ключа ожидается двоеточие')
-          values[key] = string()
+          if (key === 'indexes') {
+            parseIndexes()
+            hasIndexes = true
+          } else {
+            values[key] = string()
+          }
           whitespace()
           if (text[offset] !== ',') break
           offset++
         }
       }
       if (text[offset++] !== '}') throw new Error('Некорректный JSON-объект источника')
+      if (hasIndexes && (Object.hasOwn(values, 'index') || Object.hasOwn(values, 'document_id_field'))) {
+        throw new Error('Нельзя указывать indexes вместе с index или document_id_field')
+      }
       const name = values.name
+      if (name === 'wazuh' && (Object.hasOwn(values, 'index') || Object.hasOwn(values, 'document_id_field'))) {
+        throw new Error('Формат индекса Wazuh не соответствует: укажите массив indexes из объектов name и document_id_field')
+      }
       if (!name?.trim()) throw new Error('У каждого источника должно быть непустое строковое поле name')
       if (Object.hasOwn(sources, name)) throw new Error('JSON содержит повторяющееся имя источника')
       delete values.name
@@ -59,6 +108,12 @@ export function parseConfiguration(text: string): Record<string, Record<string, 
   return sources
 }
 
+/** Pretty-print a valid configuration with two-space indentation. The caller stores that text unchanged. */
+export function beautifyConfiguration(text: string): string {
+  parseConfiguration(text)
+  return JSON.stringify(JSON.parse(text) as unknown, null, 2)
+}
+
 /** Replace one string field on a named source. An empty value removes the field so the server default applies. */
 export function setSourceField(text: string, source: string, key: string, value: string): string {
   if (key === '' || key === 'name') throw new Error('Нельзя менять имя источника')
@@ -72,12 +127,15 @@ export function setSourceField(text: string, source: string, key: string, value:
     const record = item as Record<string, unknown>
     if (record.name !== source) return record
     found = true
-    const copy = Object.create(null) as Record<string, string>
+    const copy = Object.create(null) as Record<string, unknown>
     for (const field of Object.keys(record)) {
       if (field === key) continue
       const fieldValue = record[field]
-      if (typeof fieldValue !== 'string') throw new Error('Ключи и значения JSON должны быть строками')
-      copy[field] = fieldValue
+      if (typeof fieldValue === 'string' || (field === 'indexes' && Array.isArray(fieldValue))) {
+        copy[field] = fieldValue
+        continue
+      }
+      throw new Error('Ключи и значения JSON должны быть строками')
     }
     if (value !== '') copy[key] = value
     return copy

@@ -1,8 +1,8 @@
 import { getProjectEpoch, getProjectId } from './env'
-import { listProjectSources } from './integrations'
+import { listProjectSources, type ProjectSource } from './integrations'
 
-type Cache = { revision: number; epoch: number; project: string; codes: ReadonlySet<string> }
-type Inflight = { revision: number; epoch: number; project: string; promise: Promise<ReadonlySet<string>> }
+type Cache = { revision: number; epoch: number; project: string; codes: ReadonlySet<string>; items: ProjectSource[] }
+type Inflight = { revision: number; epoch: number; project: string; promise: Promise<ProjectSource[]> }
 
 let cache: Cache | null = null
 let inflight: Inflight | null = null
@@ -27,13 +27,13 @@ export function invalidateConnectedSources(): void {
   for (const listener of listeners) listener()
 }
 
-/** Sources configured for the current project. Presence means the source is connected. */
-export async function loadConnectedSourceCodes(): Promise<ReadonlySet<string>> {
+/** Sources configured for the current project, including each configured index allowlist. */
+export async function loadConnectedSources(): Promise<ProjectSource[]> {
   const project = getProjectId()
   if (!project) throw new Error('Проект не выбран')
   const epoch = getProjectEpoch()
   if (cache && cache.revision === revision && cache.epoch === epoch && cache.project === project) {
-    return cache.codes
+    return cache.items
   }
   if (
     inflight &&
@@ -47,10 +47,16 @@ export async function loadConnectedSourceCodes(): Promise<ReadonlySet<string>> {
   const promise = listProjectSources(project).then((items) => {
     const codes = new Set(items.map((item) => item.code))
     if (revision === requestedRevision && getProjectId() === project && getProjectEpoch() === epoch) {
-      cache = { revision: requestedRevision, epoch, project, codes }
+      cache = { revision: requestedRevision, epoch, project, codes, items }
     }
-    return codes
+    return items
   })
   inflight = { revision: requestedRevision, epoch, project, promise }
   return promise
+}
+
+/** Sources configured for the current project. Presence means the source is connected. */
+export async function loadConnectedSourceCodes(): Promise<ReadonlySet<string>> {
+  const items = await loadConnectedSources()
+  return new Set(items.map((item) => item.code))
 }

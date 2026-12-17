@@ -10,17 +10,17 @@ import (
 
 // Access is constructed by the service from project-scoped Secrets. Public
 // request bodies never provide credentials, vendor URLs, or source instances.
-// IndexScope selects the project index. It comes from the project configuration,
-// never from a public request body, and is checked against the same syntax as startup.
+// Indices is the project allowlist. The first entry is the default. A request
+// may name one of those entries exactly; it cannot introduce a new index.
 type IndexScope struct {
 	Pattern         string
 	DocumentIDField string
 }
 
 type Access struct {
-	Cookie string
-	Basic  *BasicCredentials
-	Index  *IndexScope
+	Cookie  string
+	Basic   *BasicCredentials
+	Indices []IndexScope
 }
 
 type BasicCredentials struct {
@@ -83,6 +83,8 @@ type SearchEventsRequest struct {
 	GroupValues    []*string
 	Limit          int
 	Cursor         string
+	// Index is one allowlisted pattern. Empty selects Indices[0].
+	Index string
 }
 
 type EventSort struct {
@@ -127,6 +129,8 @@ type AggregateEventsRequest struct {
 	GroupBy        []string
 	Sort           []EventSort
 	Limit          int
+	// Index is one allowlisted pattern. Empty selects Indices[0].
+	Index string
 }
 
 type EventGroupPage struct {

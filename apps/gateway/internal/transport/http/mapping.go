@@ -10,7 +10,12 @@ func sourceToAPI(value domain.Source) api.Source {
 	for _, item := range value.Capabilities {
 		capabilities = append(capabilities, api.Capability(item))
 	}
-	return api.Source{Code: value.Code, Name: value.Name, Kind: api.SourceKind(value.Kind), Mode: api.SourceMode(value.Mode), Status: api.SourceStatus(value.Status), Capabilities: capabilities}
+	result := api.Source{Code: value.Code, Name: value.Name, Kind: api.SourceKind(value.Kind), Mode: api.SourceMode(value.Mode), Status: api.SourceStatus(value.Status), Capabilities: capabilities}
+	if len(value.ConfiguredIndices) > 0 {
+		indices := append([]string(nil), value.ConfiguredIndices...)
+		result.ConfiguredIndices = &indices
+	}
+	return result
 }
 
 func provenanceToAPI(value domain.Provenance) api.Provenance {

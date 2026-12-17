@@ -127,6 +127,7 @@ export function ContextQueuePage({ investigationId }: { investigationId: string 
       current.timeInterval,
       current.queueSource,
       current.groupValues,
+      current.sourceIndices,
     )
     if (current.loading) return
     if (current.executedFingerprint === fingerprint) return
