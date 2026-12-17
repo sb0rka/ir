@@ -56,6 +56,8 @@ jobs:
 
       - name: Set up Task
         uses: arduino/setup-task@v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install TypeScript dependencies
         run: npm ci --prefix packages/contract-ts
