@@ -9,12 +9,13 @@ type PageCursor struct {
 }
 
 type InvestigationNew struct {
-	ProjectID    string
-	Title        string
-	Description  *string
-	Severity     *string
-	ParentID     *string
-	WorkspaceIDs []string
+	ProjectID     string
+	Title         string
+	Description   *string
+	Severity      *string
+	ParentID      *string
+	WorkspaceIDs  []string
+	SourceIndices map[string]string
 }
 
 type Investigation struct {
@@ -36,6 +37,7 @@ type Investigation struct {
 	UpdatedAt     time.Time
 	ClosedAt      *time.Time
 	Counters      InvestigationCounters
+	SourceIndices map[string]string
 }
 
 type InvestigationCounters struct {

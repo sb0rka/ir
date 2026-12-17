@@ -117,6 +117,11 @@ components:
           description: Operations implemented by this source.
           items:
             $ref: '#/components/schemas/Capability'
+        configured_indices:
+          type: array
+          description: Index names or patterns configured for this source. Empty when the source does not select an index.
+          items:
+            type: string
 
     SourceIndex:
       type: object
@@ -140,4 +145,4 @@ components:
             $ref: '#/components/schemas/SourceIndex'
         selected:
           type: string
-          description: Index pattern currently stored for the project. Empty when the source has no index scope.
+          description: Default index pattern for the project, the first configured entry. Empty when the source has no index scope.

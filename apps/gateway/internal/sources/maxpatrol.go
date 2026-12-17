@@ -20,8 +20,11 @@ const (
 func maxpatrolDefinition() Definition {
 	return Definition{
 		Code: PTMaxPatrolSIEM, CredentialSelector: PTMaxPatrolCookie,
-		Load: loadMaxpatrol, DecodeAccess: func(fields map[string]string) (capability.Access, error) {
-			cookie, err := maxpatrolCookie(fields)
+		Load: loadMaxpatrol, DecodeAccess: func(config SourceConfig) (capability.Access, error) {
+			if len(config.Indexes) > 0 {
+				return capability.Access{}, errors.New("pt-maxpatrol-siem does not accept an indexes list")
+			}
+			cookie, err := maxpatrolCookie(config.Fields)
 			return capability.Access{Cookie: cookie}, err
 		},
 	}

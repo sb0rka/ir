@@ -120,6 +120,9 @@ func (service *Service) SearchEvents(ctx context.Context, access ProjectAccess, 
 	for _, p := range providers {
 		request.Sources = append(request.Sources, p.Source.Code)
 	}
+	if err := validateSourceIndexKeys(providers, request.SourceIndices); err != nil {
+		return SearchEventsResult{}, err
+	}
 	state, err := service.decodeEventCursor(request.Cursor, access.ProjectID, requestFingerprint(request))
 	if err != nil {
 		return SearchEventsResult{}, err
@@ -152,7 +155,17 @@ func (service *Service) SearchEvents(ctx context.Context, access ProjectAccess, 
 	var wg sync.WaitGroup
 	for _, stream := range streams {
 		wg.Add(1)
-		go func(s *eventStream) { defer wg.Done(); s.fetch(requestCtx, service, access, query) }(stream)
+		go func(s *eventStream) {
+			defer wg.Done()
+			query := query
+			index, err := sourceIndex(s.provider, request.SourceIndices)
+			if err != nil {
+				s.err = err
+				return
+			}
+			query.Index = index
+			s.fetch(requestCtx, service, access, query)
+		}(stream)
 	}
 	wg.Wait()
 	result := SearchEventsResult{}
@@ -251,6 +264,56 @@ func (service *Service) SearchEvents(ctx context.Context, access ProjectAccess, 
 	return result, nil
 }
 
+type indexSelection struct {
+	Source string
+	Index  string
+}
+
+func indexSelections(indices map[string]string) []indexSelection {
+	selections := make([]indexSelection, 0, len(indices))
+	for source, index := range indices {
+		selections = append(selections, indexSelection{Source: source, Index: index})
+	}
+	sort.Slice(selections, func(i, j int) bool { return selections[i].Source < selections[j].Source })
+	return selections
+}
+
+func validateSourceIndexKeys(providers []registry.Provider, indices map[string]string) error {
+	if len(indices) == 0 {
+		return nil
+	}
+	allowed := map[string]registry.Provider{}
+	for _, provider := range providers {
+		allowed[provider.Source.Code] = provider
+	}
+	for code, index := range indices {
+		if strings.TrimSpace(code) == "" || strings.TrimSpace(index) == "" || index != strings.TrimSpace(index) {
+			return &domain.RequestError{Code: "invalid_source_request", Message: "source_indices keys and values must be nonempty index names"}
+		}
+		provider, selected := allowed[code]
+		if !selected {
+			continue
+		}
+		if _, err := sourceIndex(provider, indices); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func sourceIndex(provider registry.Provider, indices map[string]string) (string, error) {
+	index, ok := indices[provider.Source.Code]
+	if !ok {
+		return "", nil
+	}
+	for _, item := range provider.Source.Capabilities {
+		if item == domain.CapabilityIndexSelection {
+			return index, nil
+		}
+	}
+	return "", &domain.RequestError{Code: "invalid_source_request", Message: "source does not accept an index selection"}
+}
+
 func requestFingerprint(request SearchEventsRequest) string {
 	sources := append([]string(nil), request.Sources...)
 	sort.Strings(sources)
@@ -272,13 +335,14 @@ func requestFingerprint(request SearchEventsRequest) string {
 		CommonFilter fieldmap.CommonFilter
 		Language     string
 		Mapping      string
+		Indices      []indexSelection
 
 		SelectCompatibleSources bool `json:",omitempty"`
 	}{
 		Sources: sources, From: request.TimeFrom.UTC(), To: request.TimeTo.UTC(),
 		Entities: entityKeys, Filter: request.Filter, Columns: request.Columns, Sort: request.Sort,
 		GroupBy: request.GroupBy, GroupValues: request.GroupValues, CommonFilter: request.CommonFilter,
-		Language: request.FilterLanguage, Mapping: fieldmap.Hash(),
+		Language: request.FilterLanguage, Mapping: fieldmap.Hash(), Indices: indexSelections(request.SourceIndices),
 		SelectCompatibleSources: request.SelectCompatibleSources,
 	})
 	sum := sha256.Sum256(raw)

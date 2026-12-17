@@ -174,6 +174,7 @@ export async function createInvestigation(input: {
   description?: string
   parentId?: string
   workspaceId?: string
+  sourceIndices?: Record<string, string>
 }): Promise<Investigation> {
   const workspaceId = input.workspaceId ?? resolveWorkspaceId()
   const created = await throwIfError(
@@ -185,6 +186,9 @@ export async function createInvestigation(input: {
         severity: input.severity === 'info' ? 'low' : input.severity,
         parent_id: input.parentId,
         som_workspace_ids: [workspaceId],
+        ...(input.sourceIndices && Object.keys(input.sourceIndices).length > 0
+          ? { source_indices: input.sourceIndices }
+          : {}),
       },
     }),
   )

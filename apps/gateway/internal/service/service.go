@@ -202,12 +202,9 @@ func (service *Service) loadCredentials(ctx context.Context, access ProjectAcces
 		copy := *credentials.Basic
 		credentials.Basic = &copy
 	}
-	// Index is project configuration, copied so a later edit of the snapshot cannot
-	// change a call that is already in flight. Sources that do not select an index leave it nil.
-	if credentials.Index != nil {
-		copy := *credentials.Index
-		credentials.Index = &copy
-	}
+	// Indices is project configuration, copied so a later edit of the snapshot cannot
+	// change a call that is already in flight. Sources that do not select an index leave it empty.
+	credentials.Indices = append([]capability.IndexScope(nil), credentials.Indices...)
 	return credentialSnapshot{access: credentials}, nil
 }
 

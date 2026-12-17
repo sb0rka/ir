@@ -397,6 +397,7 @@ type mcpSearchEventsArgs struct {
 	Limit             *int                                               `json:"limit,omitempty" jsonschema:"Max merged events per page (1-100). Defaults to 20 when omitted; use 100 when reading a whole result set"`
 	Cursor            *string                                            `json:"cursor,omitempty" jsonschema:"Repeat with cursor=next_cursor and the same arguments until next_cursor is absent."`
 	IncludeAttributes *bool                                              `json:"include_attributes,omitempty" jsonschema:"Set true to inspect event content such as command lines, paths or alert text. Defaults to false."`
+	SourceIndices     *map[string]string                                 `json:"source_indices,omitempty" jsonschema:"Optional source code to allowlisted index from configured_indices. Omit a source to use its first configured index."`
 }
 
 func (a mcpSearchEventsArgs) toContract() gatewaycontract.SearchEventsRequest {
@@ -407,7 +408,7 @@ func (a mcpSearchEventsArgs) toContract() gatewaycontract.SearchEventsRequest {
 	}
 	out := gatewaycontract.SearchEventsRequest{
 		CommonFilter: a.CommonFilter, FilterLanguage: a.FilterLanguage, Sources: a.Sources, TimeRange: a.TimeRange, Filter: a.Filter, Columns: a.Columns,
-		Sort: a.Sort, GroupBy: a.GroupBy, GroupValues: a.GroupValues, Limit: limit, Cursor: a.Cursor,
+		Sort: a.Sort, GroupBy: a.GroupBy, GroupValues: a.GroupValues, Limit: limit, Cursor: a.Cursor, SourceIndices: a.SourceIndices,
 	}
 	if a.Entities != nil {
 		entities := make([]gatewaycontract.EntityRef, len(*a.Entities))
@@ -457,6 +458,7 @@ type importEntityEventsArgs struct {
 	Sort                *[]gatewaycontract.EventSort                       `json:"sort,omitempty" jsonschema:"Defaults to time desc — the newest events; use time asc for the start of the window"`
 	Limit               *int                                               `json:"limit,omitempty" jsonschema:"Max events to import (1-100, default 50)"`
 	IncludeParticipants *bool                                              `json:"include_participants,omitempty" jsonschema:"When true, also import other entities mentioned on the events. Default false"`
+	SourceIndices       *map[string]string                                 `json:"source_indices,omitempty" jsonschema:"Optional source code to allowlisted index. Omit to use the indices stored on the investigation."`
 }
 
 type importEntityEventsSummary struct {
@@ -513,7 +515,8 @@ func (s *Server) importEntityEventsTool(
 	if !ok {
 		return mcpFailure(httperr.ErrUnauthorized)
 	}
-	if _, err := s.db.GetInvestigation(ctx, scope.ProjectID, investigationID.String()); err != nil {
+	investigation, err := s.db.GetInvestigation(ctx, scope.ProjectID, investigationID.String())
+	if err != nil {
 		return mcpFailure(err)
 	}
 	if args.HypothesisID != nil {
@@ -541,12 +544,16 @@ func (s *Server) importEntityEventsTool(
 
 	searchReq := gatewaycontract.SearchEventsRequest{
 		CommonFilter: args.CommonFilter, FilterLanguage: args.FilterLanguage,
-		Sources:   args.Sources,
-		TimeRange: timeRange,
-		Entities:  entities,
-		Filter:    args.Filter,
-		Sort:      args.Sort,
-		Limit:     &limit,
+		Sources:       args.Sources,
+		TimeRange:     timeRange,
+		Entities:      entities,
+		Filter:        args.Filter,
+		Sort:          args.Sort,
+		Limit:         &limit,
+		SourceIndices: args.SourceIndices,
+	}
+	if searchReq.SourceIndices == nil {
+		searchReq.SourceIndices = sourceIndicesCopy(investigation.SourceIndices)
 	}
 	if args.Sources == nil && args.FilterLanguage == nil {
 		selectCompatible := true
@@ -1035,13 +1042,14 @@ func addGatewayTools(server *mcp.Server, s *Server) {
 	}))
 
 	mcp.AddTool(server, mcpTool[struct{}](
-		"gateway_list_sources", "List project-allowed Gateway sources and their capabilities. Use capabilities to pick SIEM vs NAD before searching.",
+		"gateway_list_sources", "List project-allowed Gateway sources, their capabilities, and configured_indices. Use capabilities to pick SIEM vs NAD before searching. Use configured_indices as the allowlist for source_indices.",
 	), gatewayHandler(s, func(ctx context.Context, _ struct{}, scope socctx.Scope, bearer string) (json.RawMessage, error) {
 		return s.gateway.ListSources(ctx, scope.ProjectID, bearer)
 	}))
 	mcp.AddTool(server, withEventQueryGrammar(mcpTool[mcpSearchEventsArgs](
 		"gateway_search_events",
 		"Search project events. For native predicates, use gateway_list_event_fields to choose sources that support the required fields and operators. "+
+			"Pass source_indices to select an allowlisted index from configured_indices; omit a source to use its first configured index. "+
 			"Search separately per filter_language. Check source_states and source_errors for gaps. Verify a known source_event_id with gateway_resolve_context.",
 	)), gatewayHandler(s, func(ctx context.Context, args mcpSearchEventsArgs, scope socctx.Scope, bearer string) (json.RawMessage, error) {
 		raw, err := s.gateway.SearchEvents(ctx, scope.ProjectID, bearer, args.toContract())
@@ -1054,7 +1062,7 @@ func addGatewayTools(server *mcp.Server, s *Server) {
 		return slimSearchEventsResponse(raw)
 	}))
 	mcp.AddTool(server, mcpTool[gatewaycontract.AggregateEventsRequest](
-		"gateway_aggregate_events", "Group and count events using source-supported fields.",
+		"gateway_aggregate_events", "Group and count events using source-supported fields. Pass source_indices to select an allowlisted index from configured_indices.",
 	), gatewayHandler(s, func(ctx context.Context, args gatewaycontract.AggregateEventsRequest, scope socctx.Scope, bearer string) (json.RawMessage, error) {
 		return s.gateway.AggregateEvents(ctx, scope.ProjectID, bearer, args)
 	}))

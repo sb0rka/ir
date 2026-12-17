@@ -27,6 +27,33 @@ func TestConfigurationJSONContract(t *testing.T) {
 	if empty, err := irconfig.Parse([]byte(`[]`)); err != nil || len(empty) != 0 {
 		t.Fatal("empty source array rejected", err)
 	}
+	for _, raw := range []string{
+		`[{"name":"wazuh","indexes":[]}]`,
+		`[{"name":"wazuh","indexes":[{"document_id_field":"id"}]}]`,
+		`[{"name":"wazuh","indexes":[{"name":"  "}]}]`,
+		`[{"name":"wazuh","indexes":[{"name":"a","extra":"x"}]}]`,
+		`[{"name":"wazuh","indexes":[{"name":"a"},{"name":"a"}]}]`,
+		`[{"name":"wazuh","indexes":[{"name":"a","name":"b"}]}]`,
+		`[{"name":"wazuh","index":"a","indexes":[{"name":"b"}]}]`,
+		`[{"name":"wazuh","indexes":[{"name":"b"}],"document_id_field":"id"}]`,
+		`[{"name":"wazuh","indexes":"a"}]`,
+		`[{"name":"wazuh","indexes":[1]}]`,
+	} {
+		if _, err := irconfig.Parse([]byte(raw)); err == nil {
+			t.Errorf("accepted invalid indexes %s", raw)
+		}
+	}
+	parsed, err := irconfig.ParseConfig([]byte(`[{"name":"wazuh","username":"reader","password":"secret","indexes":[{"name":" wazuh-alerts-* ","document_id_field":" _id "},{"name":"bench-events-otrf-apt29-day1","document_id_field":"id"}]}]`))
+	if err != nil || parsed.Values["wazuh"]["username"] != "reader" || parsed.Values["wazuh"]["index"] != "" || len(parsed.Indexes["wazuh"]) != 2 {
+		t.Fatal("indexes not parsed", err, parsed)
+	}
+	if parsed.Indexes["wazuh"][0].Name != "wazuh-alerts-*" || parsed.Indexes["wazuh"][0].DocumentIDField != "_id" || parsed.Indexes["wazuh"][1].DocumentIDField != "id" {
+		t.Fatal(parsed.Indexes["wazuh"])
+	}
+	stored, err := irconfig.ParseConfig([]byte(`[{"name":"wazuh","index":"bench-events-*","document_id_field":"id"}]`))
+	if err != nil || stored.Values["wazuh"]["index"] != "bench-events-*" || stored.Indexes["wazuh"] != nil {
+		t.Fatal("old index fields must remain unread strings", err)
+	}
 	prefix, suffix := `[{"name":"pt-nad","a":"`, `"}]`
 	for _, size := range []int{irconfig.MaxBytes - len(prefix) - len(suffix), irconfig.MaxBytes - len(prefix) - len(suffix) + 1} {
 		raw := []byte(prefix + strings.Repeat("x", size) + suffix)

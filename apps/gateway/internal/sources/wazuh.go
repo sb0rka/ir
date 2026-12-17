@@ -44,25 +44,49 @@ func loadWazuh(defaultTimeout time.Duration) (ConfiguredSource, bool, error) {
 	}}, true, nil
 }
 
-func wazuhAccess(fields map[string]string) (capability.Access, error) {
+func wazuhAccess(config SourceConfig) (capability.Access, error) {
+	fields := config.Fields
 	username, userOK := fields["username"]
 	password, passOK := fields["password"]
 	if !userOK || !passOK || username == "" || password == "" || strings.Contains(username, ":") || strings.IndexFunc(username, unicode.IsControl) >= 0 || strings.IndexFunc(password, unicode.IsControl) >= 0 {
 		return capability.Access{}, errors.New("Wazuh credentials are incomplete or invalid")
 	}
-	pattern := strings.TrimSpace(fields["index"])
-	if pattern == "" {
-		pattern = wazuh.DefaultIndexPattern
-	}
-	documentID := strings.TrimSpace(fields["document_id_field"])
-	if documentID == "" {
-		documentID = wazuh.DefaultDocumentIDField
-	}
-	if err := wazuh.ValidateIndexSettings(pattern, documentID); err != nil {
+	scopes, err := wazuhScopes(config)
+	if err != nil {
 		return capability.Access{}, err
 	}
 	return capability.Access{
-		Basic: &capability.BasicCredentials{Username: username, Password: password},
-		Index: &capability.IndexScope{Pattern: pattern, DocumentIDField: documentID},
+		Basic:   &capability.BasicCredentials{Username: username, Password: password},
+		Indices: scopes,
 	}, nil
+}
+
+func wazuhScopes(config SourceConfig) ([]capability.IndexScope, error) {
+	if _, exists := config.Fields["index"]; exists {
+		return nil, errors.New("Wazuh index must be an indexes array")
+	}
+	if _, exists := config.Fields["document_id_field"]; exists {
+		return nil, errors.New("Wazuh index must be an indexes array")
+	}
+	if len(config.Indexes) > 0 {
+		scopes := make([]capability.IndexScope, 0, len(config.Indexes))
+		seen := map[string]struct{}{}
+		for _, entry := range config.Indexes {
+			pattern := strings.TrimSpace(entry.Name)
+			documentID := strings.TrimSpace(entry.DocumentIDField)
+			if documentID == "" {
+				documentID = wazuh.DefaultDocumentIDField
+			}
+			if err := wazuh.ValidateIndexSettings(pattern, documentID); err != nil {
+				return nil, err
+			}
+			if _, exists := seen[pattern]; exists {
+				return nil, errors.New("Wazuh indexes must be unique")
+			}
+			seen[pattern] = struct{}{}
+			scopes = append(scopes, capability.IndexScope{Pattern: pattern, DocumentIDField: documentID})
+		}
+		return scopes, nil
+	}
+	return []capability.IndexScope{{Pattern: wazuh.DefaultIndexPattern, DocumentIDField: wazuh.DefaultDocumentIDField}}, nil
 }

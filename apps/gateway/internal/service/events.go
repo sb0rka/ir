@@ -24,6 +24,7 @@ type SearchEventsRequest struct {
 	GroupValues    []*string
 	Limit          int
 	Cursor         string
+	SourceIndices  map[string]string
 
 	SelectCompatibleSources bool
 }

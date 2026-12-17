@@ -31,12 +31,13 @@ type SourceIndex struct {
 }
 
 type Source struct {
-	Code         string
-	Name         string
-	Kind         string
-	Mode         string
-	Status       string
-	Capabilities []Capability
+	Code              string
+	Name              string
+	Kind              string
+	Mode              string
+	Status            string
+	Capabilities      []Capability
+	ConfiguredIndices []string
 }
 
 type Provenance struct {

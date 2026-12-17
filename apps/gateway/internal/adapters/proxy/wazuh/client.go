@@ -56,15 +56,41 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	return &Client{http: backend, now: cfg.Now}, nil
 }
 
-func indexScope(access capability.Access) (capability.IndexScope, error) {
-	if access.Index == nil {
-		return capability.IndexScope{}, sourceRequestError("source_unavailable", "Wazuh index is not configured for this project")
+func configuredScopes(access capability.Access) ([]capability.IndexScope, error) {
+	if len(access.Indices) == 0 {
+		return nil, sourceRequestError("source_unavailable", "Wazuh index is not configured for this project")
 	}
-	scope := *access.Index
-	if err := ValidateIndexSettings(scope.Pattern, scope.DocumentIDField); err != nil {
-		return capability.IndexScope{}, sourceRequestError("source_unavailable", "Wazuh index configuration is invalid")
+	scopes := make([]capability.IndexScope, len(access.Indices))
+	seen := map[string]struct{}{}
+	for i, scope := range access.Indices {
+		if err := ValidateIndexSettings(scope.Pattern, scope.DocumentIDField); err != nil {
+			return nil, sourceRequestError("source_unavailable", "Wazuh index configuration is invalid")
+		}
+		if _, exists := seen[scope.Pattern]; exists {
+			return nil, sourceRequestError("source_unavailable", "Wazuh index configuration is invalid")
+		}
+		seen[scope.Pattern] = struct{}{}
+		scopes[i] = scope
 	}
-	return scope, nil
+	return scopes, nil
+}
+
+// resolveIndexScope returns the requested allowlist entry, or the first entry when requested is empty.
+func resolveIndexScope(access capability.Access, requested string) (capability.IndexScope, error) {
+	scopes, err := configuredScopes(access)
+	if err != nil {
+		return capability.IndexScope{}, err
+	}
+	requested = strings.TrimSpace(requested)
+	if requested == "" {
+		return scopes[0], nil
+	}
+	for _, scope := range scopes {
+		if scope.Pattern == requested {
+			return scope, nil
+		}
+	}
+	return capability.IndexScope{}, sourceRequestError("invalid_source_request", "requested index is not configured for this project")
 }
 
 func (client *Client) doJSON(ctx context.Context, access capability.Access, method, endpoint string, query url.Values, body, dest any) error {
@@ -262,12 +288,38 @@ func (client *Client) validateIndex(index, pattern string) error {
 	return nil
 }
 
+func (client *Client) validateIndexAny(index string, scopes []capability.IndexScope) error {
+	var last error
+	for _, scope := range scopes {
+		if err := client.validateIndex(index, scope.Pattern); err == nil {
+			return nil
+		} else {
+			last = err
+		}
+	}
+	if last != nil {
+		return last
+	}
+	return sourceRequestError("invalid_source_ref", "source event index is outside the configured alerts pattern")
+}
+
 func (client *Client) validateRef(id, pattern string) (string, string, error) {
 	index, document, ok := strings.Cut(id, "/")
 	if !ok || document == "" || len(document) > 512 || strings.ContainsAny(document, "\r\n\x00") {
 		return "", "", sourceRequestError("invalid_source_ref", "Wazuh source event ID is invalid")
 	}
 	if err := client.validateIndex(index, pattern); err != nil {
+		return "", "", err
+	}
+	return index, document, nil
+}
+
+func (client *Client) validateRefAny(id string, scopes []capability.IndexScope) (string, string, error) {
+	index, document, ok := strings.Cut(id, "/")
+	if !ok || document == "" || len(document) > 512 || strings.ContainsAny(document, "\r\n\x00") {
+		return "", "", sourceRequestError("invalid_source_ref", "Wazuh source event ID is invalid")
+	}
+	if err := client.validateIndexAny(index, scopes); err != nil {
 		return "", "", err
 	}
 	return index, document, nil

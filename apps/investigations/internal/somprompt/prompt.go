@@ -2,6 +2,7 @@ package somprompt
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -16,6 +17,7 @@ type Context struct {
 	ResolvedEntities      []ResolvedEntity
 	ResolvedEvents        []ResolvedEvent
 	UnknownUUIDs          []string
+	SourceIndices         map[string]string
 }
 
 type ResolvedEntity struct {
@@ -55,6 +57,10 @@ func Build(title, description string, c Context) string {
 	if tz := strings.TrimSpace(c.TimeZone); tz != "" {
 		fmt.Fprintf(&b, "- display_time_zone: %s\n", tz)
 	}
+	if line := formatSourceIndices(c.SourceIndices); line != "" {
+		fmt.Fprintf(&b, "- source_indices: %s\n", line)
+		b.WriteString("Pass source_indices to gateway_search_events and gateway_aggregate_events. import_entity_events applies the investigation source_indices when that argument is omitted. configured_indices from gateway_list_sources lists the allowed names.\n")
+	}
 	fmt.Fprintf(&b, "\nThe `investigation` MCP server is configured for project %s. Gateway tools reuse that authenticated project scope; never print or persist credentials.\n\n", c.ProjectID)
 
 	writeResolvedBlock(&b, c)
@@ -82,6 +88,22 @@ func Build(title, description string, c Context) string {
 	fmt.Fprintf(&b, "Workflow: `list_investigation_events` for investigation_id %s (timeline window) + `get_investigation_graph` only when the issue refers to existing nodes or you need `entity_id`s → `get_investigation_reference` only before proposing edges → run the search or import above, with other `gateway_*` tools as needed (`gateway_list_sources` if the source code is unknown) → `add_investigation_agent_results` only when needed, with investigation_id %s → re-read graph/timeline. Replay is safe.\n",
 		c.InvestigationID, c.InvestigationID)
 	return b.String()
+}
+
+func formatSourceIndices(indices map[string]string) string {
+	if len(indices) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(indices))
+	for key := range indices {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, key+"="+indices[key])
+	}
+	return strings.Join(parts, ", ")
 }
 
 func writeResolvedBlock(b *strings.Builder, c Context) {
