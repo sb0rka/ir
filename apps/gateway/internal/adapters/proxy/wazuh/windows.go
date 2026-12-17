@@ -6,6 +6,36 @@ import (
 	"github.com/sb0rka/ir/apps/gateway/internal/domain"
 )
 
+func telemetryTitle(doc document) string {
+	parts := make([]string, 0, 4)
+	for _, part := range []string{doc.str("event.name"), doc.str("process.name"), doc.str("dns.query"), doc.str("network.destination_ip"), doc.str("file.path")} {
+		part = boundText(part, 180)
+		if part == "" {
+			continue
+		}
+		parts = append(parts, part)
+		if len(parts) == 3 {
+			break
+		}
+	}
+	return boundText(strings.Join(parts, " "), 512)
+}
+
+func mapTelemetryEventType(doc document) string {
+	kind := strings.ToLower(strings.TrimSpace(doc.str("event.kind")))
+	name := strings.ToLower(strings.TrimSpace(doc.str("event.name")))
+	switch {
+	case kind == "dns" || name == "dns":
+		return "dns.query"
+	case name == "connect":
+		return "network.connection"
+	case kind == "process" || name != "":
+		return "process.audit"
+	default:
+		return ""
+	}
+}
+
 func windowsTitle(doc document) string {
 	parts := make([]string, 0, 3)
 	for _, part := range []string{doc.str("data.win.system.providerName"), doc.str("data.win.system.channel"), doc.str("data.win.system.eventID")} {

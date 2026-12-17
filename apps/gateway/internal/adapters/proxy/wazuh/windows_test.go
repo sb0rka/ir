@@ -175,6 +175,57 @@ func TestNumericEventIDStaysOnThePage(t *testing.T) {
 	}
 }
 
+func TestBethTelemetryIsVisibleWithoutARule(t *testing.T) {
+	connect := mustMapJSON(t, `{
+		"timestamp":"2021-05-16T17:13:17.091638Z",
+		"host":{"name":"ip-10-100-1-105","ip":"10.100.1.105"},
+		"event":{"kind":"process","name":"connect"},
+		"process":{"name":"ssm-agent-worke","pid":1343,"parent_pid":1274,"user_id":0},
+		"network":{"family":"AF_INET","destination_ip":"169.254.169.254","destination_port":80},
+		"data":{"system_name":"ip-10-100-1-105","srcip":"10.100.1.105","dstip":"169.254.169.254"}
+	}`)
+	if connect.Event.Title != "connect ssm-agent-worke 169.254.169.254" || connect.Event.Type != "network.connection" {
+		t.Fatalf("connect = %s %s", connect.Event.Title, connect.Event.Type)
+	}
+	if connect.Event.Attributes["process.name"] != "ssm-agent-worke" || connect.Event.Attributes["process.pid"] != int64(1343) {
+		t.Fatalf("process attributes = %#v", connect.Event.Attributes)
+	}
+	if !hasEntity(connect, "host", "ip-10-100-1-105") || !hasEntity(connect, "ip", "169.254.169.254") {
+		t.Fatalf("entities = %#v", connect.Entities)
+	}
+	dns := mustMapJSON(t, `{
+		"timestamp":"2021-05-16T17:13:14Z",
+		"host":{"name":"dns-monitor"},
+		"event":{"kind":"dns","name":"dns"},
+		"dns":{"query":"ssm.us-east-2.amazonaws.com"},
+		"data":{"system_name":"dns-monitor","srcip":"10.100.1.95","dstip":"10.100.0.2"}
+	}`)
+	if dns.Event.Title != "dns ssm.us-east-2.amazonaws.com" || dns.Event.Type != "dns.query" {
+		t.Fatalf("dns = %s %s", dns.Event.Title, dns.Event.Type)
+	}
+	opened := mustMapJSON(t, `{
+		"timestamp":"2021-05-16T17:10:04Z",
+		"event":{"kind":"process","name":"security_file_open"},
+		"process":{"name":"systemd"},
+		"file":{"path":"/etc/passwd"}
+	}`)
+	if opened.Event.Title != "security_file_open systemd /etc/passwd" || opened.Event.Type != "process.audit" {
+		t.Fatalf("file = %s %s", opened.Event.Title, opened.Event.Type)
+	}
+	if !hasEntity(opened, "file", "/etc/passwd") {
+		t.Fatalf("file entity = %#v", opened.Entities)
+	}
+}
+
+func hasEntity(mapped mappedAlert, kind, value string) bool {
+	for _, entity := range mapped.Entities {
+		if entity.Type == kind && entity.Value == value {
+			return true
+		}
+	}
+	return false
+}
+
 func TestMissingOptionalWindowsFields(t *testing.T) {
 	mapped := mustMapJSON(t, `{"timestamp":"2020-05-02T03:05:00Z"}`)
 	if mapped.Event.Title != "Wazuh event" || mapped.Event.Severity != "unknown" || mapped.Event.Type != "security.alert" {
