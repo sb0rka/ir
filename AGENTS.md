@@ -12,6 +12,7 @@
 - Stop and wipe Postgres volume: `task db:wipe`
 - Start local apps: `task apps:up`
 - Stop local apps: `task apps:down`
+- Start standalone agent: `task agent`
 
 ## Before Completing a Task
 

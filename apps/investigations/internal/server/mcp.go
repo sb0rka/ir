@@ -23,6 +23,7 @@ import (
 	"github.com/sb0rka/ir/packages/contract/events"
 	gatewaycontract "github.com/sb0rka/ir/packages/contract/gateway"
 	"github.com/sb0rka/ir/packages/contract/graph"
+	"github.com/sb0rka/ir/packages/contract/hypotheses"
 	"github.com/sb0rka/ir/packages/contract/investigations"
 	"github.com/sb0rka/ir/packages/contract/reference"
 )
@@ -37,6 +38,44 @@ type listEventsArgs struct {
 	InvestigationID openapi_types.UUID `json:"investigation_id" jsonschema:"Investigation UUID"`
 	Limit           *events.Limit      `json:"limit,omitempty" jsonschema:"Page size from 1 to 200"`
 	Cursor          *events.Cursor     `json:"cursor,omitempty" jsonschema:"Cursor returned by the previous page"`
+}
+
+type listInvestigationsArgs struct {
+	ParentID *openapi_types.UUID `json:"parent_id,omitempty" jsonschema:"Investigation UUID whose direct children to list; omit to list root investigations"`
+	Q        *string             `json:"q,omitempty" jsonschema:"Substring of the title"`
+	Limit    *int                `json:"limit,omitempty" jsonschema:"Page size from 1 to 200"`
+	Cursor   *string             `json:"cursor,omitempty" jsonschema:"Cursor returned by the previous page"`
+}
+
+type listedInvestigation struct {
+	ID        string    `json:"id"`
+	ParentID  *string   `json:"parent_id,omitempty"`
+	Title     string    `json:"title"`
+	Status    string    `json:"status"`
+	Children  int       `json:"children"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type listInvestigationsResult struct {
+	Investigations []listedInvestigation `json:"investigations"`
+	NextCursor     *string               `json:"next_cursor,omitempty"`
+}
+
+type listHypothesesArgs struct {
+	InvestigationID openapi_types.UUID `json:"investigation_id" jsonschema:"Investigation UUID"`
+	Limit           *int               `json:"limit,omitempty" jsonschema:"Page size from 1 to 200"`
+	Cursor          *string            `json:"cursor,omitempty" jsonschema:"Cursor returned by the previous page"`
+}
+
+type listedHypothesis struct {
+	ID        string `json:"id"`
+	Statement string `json:"statement"`
+	Status    string `json:"status"`
+}
+
+type listHypothesesResult struct {
+	Hypotheses []listedHypothesis `json:"hypotheses"`
+	NextCursor *string            `json:"next_cursor,omitempty"`
 }
 
 // MCP-facing AgentResultBatch fields carry descriptions that generated OpenAPI
@@ -131,6 +170,16 @@ func (s *Server) MCPHandler() http.Handler {
 		"list_investigation_events",
 		"Read one page of the investigation timeline.",
 	), s.listInvestigationEventsTool)
+	mcp.AddTool[listInvestigationsArgs, any](server, mcpTool[listInvestigationsArgs](
+		"list_investigations",
+		"List investigations in the authenticated project. Without parent_id only root investigations are returned; a row with children > 0 has child investigations, list them with parent_id set to that row's id. "+
+			"Returns id, parent_id, title, status, children, and updated_at. Use this when the user did not give an investigation UUID.",
+	), s.listInvestigationsTool)
+	mcp.AddTool[listHypothesesArgs, any](server, mcpTool[listHypothesesArgs](
+		"list_investigation_hypotheses",
+		"List hypotheses of one investigation. Returns id, statement, and status (proposed, active, resolved); writes with hypothesis_id are accepted only for an active hypothesis. "+
+			"Use this when the user refers to a hypothesis but does not give its UUID.",
+	), s.listInvestigationHypothesesTool)
 	mcp.AddTool[addAgentResultsArgs, any](server, mcpTool[addAgentResultsArgs](
 		"add_investigation_agent_results",
 		"Atomically add graph nodes, proposed evidence-backed edges, and optional entity/event group proposals. "+
@@ -330,6 +379,68 @@ func (s *Server) addInvestigationAgentResultsTool(
 		return mcpFailure(errors.New("tool returned an unexpected response"))
 	}
 	return nil, investigations.ContextImportResult(value), nil
+}
+
+func (s *Server) listInvestigationsTool(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	args listInvestigationsArgs,
+) (*mcp.CallToolResult, any, error) {
+	if args.ParentID != nil && *args.ParentID == uuid.Nil {
+		return mcpFailure(errors.New("invalid arguments: parent_id must be a non-zero UUID"))
+	}
+	response, err := s.ListInvestigations(ctx, investigations.ListInvestigationsRequestObject{
+		Params: investigations.ListInvestigationsParams{
+			ParentId: args.ParentID, Q: args.Q, Limit: args.Limit, Cursor: args.Cursor,
+		},
+	})
+	if err != nil {
+		return mcpFailure(err)
+	}
+	page, ok := response.(investigations.ListInvestigations200JSONResponse)
+	if !ok {
+		return mcpFailure(errors.New("tool returned an unexpected response"))
+	}
+	items := make([]listedInvestigation, 0, len(page.Investigations))
+	for _, item := range page.Investigations {
+		listed := listedInvestigation{
+			ID: item.Id.String(), Title: item.Title, Status: string(item.Status),
+			Children: item.Counters.Children, UpdatedAt: item.UpdatedAt,
+		}
+		if item.ParentId != nil {
+			parentID := item.ParentId.String()
+			listed.ParentID = &parentID
+		}
+		items = append(items, listed)
+	}
+	return nil, listInvestigationsResult{Investigations: items, NextCursor: page.NextCursor}, nil
+}
+
+func (s *Server) listInvestigationHypothesesTool(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	args listHypothesesArgs,
+) (*mcp.CallToolResult, any, error) {
+	id, err := requireMCPInvestigation(args.InvestigationID)
+	if err != nil {
+		return mcpFailure(err)
+	}
+	response, err := s.ListHypotheses(ctx, hypotheses.ListHypothesesRequestObject{
+		InvestigationId: id,
+		Params:          hypotheses.ListHypothesesParams{Limit: args.Limit, Cursor: args.Cursor},
+	})
+	if err != nil {
+		return mcpFailure(err)
+	}
+	page, ok := response.(hypotheses.ListHypotheses200JSONResponse)
+	if !ok {
+		return mcpFailure(errors.New("tool returned an unexpected response"))
+	}
+	items := make([]listedHypothesis, 0, len(page.Hypotheses))
+	for _, item := range page.Hypotheses {
+		items = append(items, listedHypothesis{ID: item.Id.String(), Statement: item.Statement, Status: string(item.Status)})
+	}
+	return nil, listHypothesesResult{Hypotheses: items, NextCursor: page.NextCursor}, nil
 }
 
 func (s *Server) getInvestigationReferenceTool(

@@ -28,4 +28,8 @@ task apps:down
 task db:down
 ```
 
+## Standalone agent
+
+`apps/agent/` is a terminal investigation agent on OpenCode that works without Sb0rka SOM. Fill `apps/agent/.env`, then run `task agent`. Setup, model settings and the manual check are in [apps/agent/README.md](apps/agent/README.md).
+
 Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Agent rules: [AGENTS.md](AGENTS.md).

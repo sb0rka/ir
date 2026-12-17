@@ -288,3 +288,12 @@ tasks:
     dir: bin
     cmds:
       - ./ir-api {{.CLI_ARGS}}
+
+  agent:
+    desc: Открыть чат OpenCode standalone-агента IR
+    interactive: true
+    preconditions:
+      - sh: test -f apps/agent/.env
+        msg: Нет apps/agent/.env — скопируйте apps/agent/.env.sample и заполните его
+    cmds:
+      - AGENT_UID=$(id -u) AGENT_GID=$(id -g) docker compose --profile agent run --rm --build agent {{.CLI_ARGS}}

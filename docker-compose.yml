@@ -68,15 +68,34 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
       - "localhost:host-gateway"
-      # Lab DNS may not publish these hosts. Compose interpolates the project
-      # .env only; these two addresses are not process settings.
-      - "pt-nad.edtechlab.local:${PT_NAD_HOST_IP:-127.0.0.1}"
-      - "mp-siem.edtechlab.local:${PT_SIEM_HOST_IP:-127.0.0.1}"
     profiles:
       - apps
 
+  # Terminal chat as standalone-mode agent on OpenCode.
+  agent:
+    build:
+      context: apps/agent
+    env_file:
+      - path: ./apps/agent/.env
+        required: false
+    stdin_open: true
+    tty: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      AGENT_UID: ${AGENT_UID:-10001}
+      AGENT_GID: ${AGENT_GID:-10001}
+    volumes:
+      - agent-home-local:/home/app/.local
+      - ./apps/agent/workspace:/workspace
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    profiles:
+      - agent
+
 volumes:
   pgdata:
+  agent-home-local:
 
 networks:
   default:

@@ -19,12 +19,18 @@ import (
 
 type mcpRecordingDB struct {
 	store.Database
-	request       model.ImportRequest
-	entityCard    model.EntityCard
-	entityCardOK  bool
-	timelineFrom  *time.Time
-	timelineTo    *time.Time
-	sourceIndices map[string]string
+	request        model.ImportRequest
+	entityCard     model.EntityCard
+	entityCardOK   bool
+	timelineFrom   *time.Time
+	timelineTo     *time.Time
+	ownerProject   string
+	investigations []model.Investigation
+	hypotheses     []model.Hypothesis
+	listProjectID  string
+	listLimit      int
+	listFilter     model.InvestigationFilter
+	sourceIndices  map[string]string
 }
 
 func (db *mcpRecordingDB) GetInvestigation(_ context.Context, projectID, investigationID string) (model.Investigation, error) {
@@ -60,6 +66,25 @@ func (db *mcpRecordingDB) FindAttachedEntityBySource(context.Context, string, st
 	return "", store.ErrRecordNotFound
 }
 
+func (db *mcpRecordingDB) ListInvestigations(_ context.Context, projectID string, filter model.InvestigationFilter) ([]model.Investigation, error) {
+	db.listProjectID = projectID
+	db.listLimit = filter.Limit
+	db.listFilter = filter
+	if db.ownerProject != "" && projectID != db.ownerProject {
+		return nil, nil
+	}
+	return db.investigations, nil
+}
+
+func (db *mcpRecordingDB) ListHypotheses(_ context.Context, projectID, _ string, filter model.HypothesisFilter) ([]model.Hypothesis, error) {
+	db.listProjectID = projectID
+	db.listLimit = filter.Limit
+	if db.ownerProject != "" && projectID != db.ownerProject {
+		return nil, store.ErrRecordNotFound
+	}
+	return db.hypotheses, nil
+}
+
 func TestMCPInitializeAndListTools(t *testing.T) {
 	t.Parallel()
 	handler := (&Server{}).MCPHandler()
@@ -74,7 +99,7 @@ func TestMCPInitializeAndListTools(t *testing.T) {
 		t.Fatal("agent tools must not request a SoM issue")
 	}
 	for _, name := range []string{
-		"get_investigation_graph", "list_investigation_events", "add_investigation_agent_results", "import_entity_events", "get_investigation_reference",
+		"get_investigation_graph", "list_investigation_events", "list_investigations", "list_investigation_hypotheses", "add_investigation_agent_results", "import_entity_events", "get_investigation_reference",
 		"gateway_list_sources", "gateway_search_events", "gateway_aggregate_events",
 		"gateway_lookup_entity", "gateway_resolve_context", "gateway_search_findings", "gateway_get_finding",
 		"gateway_search_sessions", "gateway_get_session", "gateway_search_endpoints",
@@ -654,4 +679,88 @@ func TestMCPEvidenceToolsForwardProjectAndReadDefaults(t *testing.T) {
 	if calls != 3 {
 		t.Fatal(calls)
 	}
+}
+
+func TestMCPListsInvestigationsAndHypotheses(t *testing.T) {
+	t.Parallel()
+	when := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	db := &mcpRecordingDB{
+		ownerProject: "abcdef1234",
+		investigations: []model.Investigation{{
+			ID: "11111111-1111-4111-8111-111111111111", ProjectID: "abcdef1234",
+			Title: "Visible case", Status: "open", Origin: "analyst", CreatedAt: when, UpdatedAt: when,
+			Counters: model.InvestigationCounters{Children: 2},
+		}},
+		hypotheses: []model.Hypothesis{{
+			ID: "22222222-2222-4222-8222-222222222222", ProjectID: "abcdef1234",
+			InvestigationID: "11111111-1111-4111-8111-111111111111",
+			Statement:       "The account was misused", Status: "proposed", Origin: "analyst",
+			CreatedAt: when, UpdatedAt: when,
+		}},
+	}
+	server := &Server{db: db}
+	limit := 2
+
+	own := mcpCall(t, server, "abcdef1234", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_investigations","arguments":{"limit":2}}}`)
+	if own.Code != http.StatusOK || strings.Contains(own.Body.String(), `"isError":true`) || !strings.Contains(own.Body.String(), "Visible case") || !strings.Contains(own.Body.String(), `"status":"open"`) {
+		t.Fatalf("list investigations: status=%d body=%s", own.Code, own.Body.String())
+	}
+	if db.listProjectID != "abcdef1234" || db.listLimit != limit+1 {
+		t.Fatalf("investigation list scoped wrong: project=%s limit=%d", db.listProjectID, db.listLimit)
+	}
+	// Without parent_id the list is roots only; the children counter is how the agent learns there is more.
+	if !db.listFilter.RootsOnly || db.listFilter.ParentID != nil || db.listFilter.Q != nil || !strings.Contains(own.Body.String(), `"children":2`) {
+		t.Fatalf("root list: filter=%+v body=%s", db.listFilter, own.Body.String())
+	}
+
+	children := mcpCall(t, server, "abcdef1234", `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_investigations","arguments":{"parent_id":"11111111-1111-4111-8111-111111111111","q":" lateral "}}}`)
+	if children.Code != http.StatusOK || strings.Contains(children.Body.String(), `"isError":true`) {
+		t.Fatalf("list child investigations: status=%d body=%s", children.Code, children.Body.String())
+	}
+	if db.listFilter.RootsOnly || db.listFilter.ParentID == nil || *db.listFilter.ParentID != "11111111-1111-4111-8111-111111111111" || db.listFilter.Q == nil || *db.listFilter.Q != "lateral" {
+		t.Fatalf("child list filter: %+v", db.listFilter)
+	}
+
+	invalidParent := mcpCall(t, server, "abcdef1234", `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"list_investigations","arguments":{"parent_id":"00000000-0000-0000-0000-000000000000"}}}`)
+	if invalidParent.Code != http.StatusOK || !strings.Contains(invalidParent.Body.String(), `"isError":true`) || !strings.Contains(invalidParent.Body.String(), "parent_id must be a non-zero UUID") {
+		t.Fatalf("invalid parent id: status=%d body=%s", invalidParent.Code, invalidParent.Body.String())
+	}
+
+	ownHypotheses := mcpCall(t, server, "abcdef1234", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_investigation_hypotheses","arguments":{"investigation_id":"11111111-1111-4111-8111-111111111111","limit":2}}}`)
+	if ownHypotheses.Code != http.StatusOK || strings.Contains(ownHypotheses.Body.String(), `"isError":true`) || !strings.Contains(ownHypotheses.Body.String(), "The account was misused") || !strings.Contains(ownHypotheses.Body.String(), `"status":"proposed"`) {
+		t.Fatalf("list hypotheses: status=%d body=%s", ownHypotheses.Code, ownHypotheses.Body.String())
+	}
+
+	foreign := mcpCall(t, server, "bbbbbbbbbb", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_investigations","arguments":{}}}`)
+	if foreign.Code != http.StatusOK || strings.Contains(foreign.Body.String(), `"isError":true`) || strings.Contains(foreign.Body.String(), "Visible case") {
+		t.Fatalf("foreign project must see no investigations: status=%d body=%s", foreign.Code, foreign.Body.String())
+	}
+	if db.listProjectID != "bbbbbbbbbb" {
+		t.Fatalf("foreign investigation list used project %s", db.listProjectID)
+	}
+
+	foreignHypotheses := mcpCall(t, server, "bbbbbbbbbb", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_investigation_hypotheses","arguments":{"investigation_id":"11111111-1111-4111-8111-111111111111"}}}`)
+	if foreignHypotheses.Code != http.StatusOK || !strings.Contains(foreignHypotheses.Body.String(), `"isError":true`) || !strings.Contains(foreignHypotheses.Body.String(), "not found") {
+		t.Fatalf("foreign hypotheses: status=%d body=%s", foreignHypotheses.Code, foreignHypotheses.Body.String())
+	}
+
+	invalidLimit := mcpCall(t, server, "abcdef1234", `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_investigations","arguments":{"limit":0}}}`)
+	if invalidLimit.Code != http.StatusOK || !strings.Contains(invalidLimit.Body.String(), `"isError":true`) || !strings.Contains(invalidLimit.Body.String(), "limit must be between 1 and 200") {
+		t.Fatalf("invalid limit: status=%d body=%s", invalidLimit.Code, invalidLimit.Body.String())
+	}
+
+	invalidID := mcpCall(t, server, "abcdef1234", `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"list_investigation_hypotheses","arguments":{"investigation_id":"00000000-0000-0000-0000-000000000000"}}}`)
+	if invalidID.Code != http.StatusOK || !strings.Contains(invalidID.Body.String(), `"isError":true`) || !strings.Contains(invalidID.Body.String(), "investigation_id must be a non-zero UUID") {
+		t.Fatalf("invalid investigation id: status=%d body=%s", invalidID.Code, invalidID.Body.String())
+	}
+}
+
+func mcpCall(t *testing.T, server *Server, projectID, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	request.Header.Set("Accept", "application/json, text/event-stream")
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.MCPHandler().ServeHTTP(recorder, request.WithContext(socctx.WithScope(request.Context(), socctx.Scope{ProjectID: projectID})))
+	return recorder
 }

@@ -28,4 +28,8 @@ task apps:down
 task db:down
 ```
 
+## Автономный агент
+
+`apps/agent/` — агент расследований на OpenCode с чатом в командной строке, работает без Sb0rka SOM. Заполните `apps/agent/.env` и выполните `task agent`. Настройка, параметры модели и ручная проверка описаны в [apps/agent/README.md](apps/agent/README.md).
+
 Совместная разработка: [CONTRIBUTING.md](CONTRIBUTING.md). Правила для агентов: [AGENTS.md](AGENTS.md).

@@ -1,0 +1,52 @@
+// write-models.mjs fills in the models value at container start. OpenCode also expands {env:} inside comments.
+{
+  "$schema": "https://opencode.ai/config.json",
+  "autoupdate": false,
+  "share": "disabled",
+  "enabled_providers": ["llm"],
+  "default_agent": "ir",
+  "provider": {
+    "llm": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "llm",
+      "options": {
+        "baseURL": "{env:LLM_BASE_URL}",
+        "apiKey": "{env:LLM_API_KEY}"
+      },
+      "models": __IR_AGENT_MODELS__
+    }
+  },
+  "mcp": {
+    "sb0rka_ir": {
+      "type": "remote",
+      "url": "{env:SB0RKA_IR_API_MCP_URL}",
+      "oauth": false,
+      "enabled": true,
+      "headers": {
+        "Authorization": "Bearer {env:SB0RKA_IR_AGENT_TOKEN}",
+        "X-Project-ID": "{env:SB0RKA_IR_PROJECT_ID}",
+        "Accept": "application/json, text/event-stream"
+      }
+    }
+  },
+  "permission": {
+    "edit": "ask",
+    "bash": "ask",
+    "external_directory": "ask",
+    "doom_loop": "ask",
+    "webfetch": "deny",
+    "websearch": "deny",
+    // Sub-agents do not load the IR prompt.
+    "task": "deny",
+    "question": "allow"
+  },
+  "agent": {
+    "ir": {
+      "mode": "primary",
+      "description": "Works an Sb0rka IR investigation through the sb0rka_ir MCP server",
+      "prompt": "{file:./prompt.md}"
+    },
+    "build": { "disable": true },
+    "plan": { "disable": true }
+  }
+}
