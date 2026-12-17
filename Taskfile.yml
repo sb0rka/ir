@@ -296,4 +296,4 @@ tasks:
       - sh: test -f apps/agent/.env
         msg: Нет apps/agent/.env — скопируйте apps/agent/.env.sample и заполните его
     cmds:
-      - docker compose --profile agent run --rm --build agent {{.CLI_ARGS}}
+      - AGENT_UID=$(id -u) AGENT_GID=$(id -g) docker compose --profile agent run --rm --build agent {{.CLI_ARGS}}

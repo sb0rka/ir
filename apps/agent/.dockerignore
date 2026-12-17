@@ -1,3 +1,4 @@
-# The image needs only config/
 *
 !config
+!entrypoint.sh
+!write-models.mjs
