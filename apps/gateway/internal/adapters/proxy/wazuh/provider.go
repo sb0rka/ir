@@ -33,17 +33,31 @@ func NewProvider(cfg ClientConfig) (registry.Provider, error) {
 	return registry.Provider{Source: domain.Source{Code: SourceCode, Name: "Wazuh", Kind: "siem", Mode: "proxy", Status: "offline", Capabilities: []domain.Capability{domain.CapabilityEvents, domain.CapabilityIndexSelection}}, CredentialSecret: CredentialSelector, Events: p, EventAggregation: p, Prober: p, Indices: p}, nil
 }
 
-// ListIndices resolves the project pattern and, when that is not already the
-// default alerts pattern, the default as well. A role that cannot expand a
-// pattern returns 403 for that pattern only; the stored pattern stays available
-// for manual entry. Names with a leading dot are system indexes and are omitted.
+// ListIndices asks the indexer for every open index the role can name. A 403 on
+// the wildcard falls back to each configured pattern and the default alerts
+// pattern. Names with a leading dot are system indexes and are omitted.
 func (provider *Provider) ListIndices(ctx context.Context, access capability.Access) ([]domain.SourceIndex, error) {
-	scope, err := indexScope(access)
+	scopes, err := configuredScopes(access)
 	if err != nil {
 		return nil, err
 	}
-	patterns := []string{scope.Pattern}
-	if scope.Pattern != DefaultIndexPattern {
+	items, denied, err := provider.client.resolveIndices(ctx, access, "*")
+	if err != nil {
+		return nil, err
+	}
+	if !denied {
+		return listedIndices(items), nil
+	}
+	patterns := make([]string, 0, len(scopes)+1)
+	seenPatterns := map[string]struct{}{}
+	for _, scope := range scopes {
+		if _, exists := seenPatterns[scope.Pattern]; exists {
+			continue
+		}
+		seenPatterns[scope.Pattern] = struct{}{}
+		patterns = append(patterns, scope.Pattern)
+	}
+	if _, exists := seenPatterns[DefaultIndexPattern]; !exists {
 		patterns = append(patterns, DefaultIndexPattern)
 	}
 	seen := make(map[string]domain.SourceIndex)
@@ -88,6 +102,28 @@ func (provider *Provider) ListIndices(ctx context.Context, access capability.Acc
 	return result, nil
 }
 
+func listedIndices(items []domain.SourceIndex) []domain.SourceIndex {
+	seen := map[string]domain.SourceIndex{}
+	for _, item := range items {
+		if !listableIndexName(item.Name) {
+			continue
+		}
+		if _, exists := seen[item.Name]; exists {
+			continue
+		}
+		seen[item.Name] = item
+	}
+	result := make([]domain.SourceIndex, 0, len(seen))
+	for _, item := range seen {
+		result = append(result, item)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
+	if len(result) > maxListedIndices {
+		result = result[:maxListedIndices]
+	}
+	return result
+}
+
 func listableIndexName(name string) bool {
 	return name != "" && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, "/\\,*?[]\r\n\x00") && !strings.Contains(name, "..")
 }
@@ -96,7 +132,7 @@ func (provider *Provider) SearchEvents(ctx context.Context, access capability.Ac
 	if request.Limit < 1 || request.Limit > 100 {
 		return page, sourceRequestError("invalid_limit", "limit must be between 1 and 100")
 	}
-	scope, err := indexScope(access)
+	scope, err := resolveIndexScope(access, request.Index)
 	if err != nil {
 		return page, err
 	}
@@ -267,23 +303,33 @@ func (provider *Provider) release(ctx context.Context, access capability.Access,
 }
 
 func (provider *Provider) Probe(ctx context.Context, access capability.Access) (string, error) {
-	scope, err := indexScope(access)
+	scopes, err := configuredScopes(access)
 	if err != nil {
 		return "offline", err
 	}
-	response, err := provider.client.search(ctx, access, searchRequest{Size: 0, Source: sourceFilter{Includes: []string{"id"}}, Query: map[string]any{"match_all": map[string]any{}}}, scope)
-	if err != nil {
-		return "offline", err
+	var last error
+	degraded := false
+	for _, scope := range scopes {
+		response, err := provider.client.search(ctx, access, searchRequest{Size: 0, Source: sourceFilter{Includes: []string{"id"}}, Query: map[string]any{"match_all": map[string]any{}}}, scope)
+		if err != nil {
+			last = err
+			continue
+		}
+		if response.TimedOut || response.Shards.Failed > 0 {
+			degraded = true
+			continue
+		}
+		return "online", nil
 	}
-	if response.TimedOut || response.Shards.Failed > 0 {
+	if degraded {
 		return "degraded", nil
 	}
-	return "online", nil
+	return "offline", last
 }
 
 func (provider *Provider) ResolveContext(ctx context.Context, access capability.Access, request capability.ResolveContextRequest) (capability.ContextPage, error) {
 	page := capability.ContextPage{}
-	scope, err := indexScope(access)
+	scopes, err := configuredScopes(access)
 	if err != nil {
 		return page, err
 	}
@@ -298,7 +344,7 @@ func (provider *Provider) ResolveContext(ctx context.Context, access capability.
 		if wanted[id] {
 			continue
 		}
-		index, doc, err := provider.client.validateRef(id, scope.Pattern)
+		index, doc, err := provider.client.validateRefAny(id, scopes)
 		if err != nil {
 			return page, err
 		}
@@ -376,33 +422,43 @@ func (provider *Provider) ResolveContext(ctx context.Context, access capability.
 		if err != nil {
 			return page, translateError(err)
 		}
-		sort, err := sortClauses(nil, scope.DocumentIDField)
-		if err != nil {
-			return page, err
-		}
-		response, err := provider.client.search(ctx, access, searchRequest{Size: 1, Query: query, Sort: sort, Source: sourceFilter{Includes: sourceIncludes}}, scope)
-		if err != nil {
-			return page, err
-		}
 		found := false
-		for _, hit := range response.Hits.Hits {
-			if err := provider.client.validateIndex(hit.Index, scope.Pattern); err != nil {
-				return page, err
+		var searchErr error
+		for _, scope := range scopes {
+			if found {
+				break
 			}
-			parsed, err := parseDocument(hit.Source)
+			sort, err := sortClauses(nil, scope.DocumentIDField)
 			if err != nil {
 				return page, err
 			}
-			mapped, err := mapHit(hit.Index, hit.ID, parsed, provider.client.now().UTC())
+			response, err := provider.client.search(ctx, access, searchRequest{Size: 1, Query: query, Sort: sort, Source: sourceFilter{Includes: sourceIncludes}}, scope)
 			if err != nil {
-				return page, translateError(err)
+				searchErr = err
+				continue
 			}
-			for _, candidate := range mapped.Entities {
-				if candidate.Type == entity.Type && candidate.Value == entity.Value {
-					page.Entities = append(page.Entities, candidate)
-					found = true
+			for _, hit := range response.Hits.Hits {
+				if err := provider.client.validateIndex(hit.Index, scope.Pattern); err != nil {
+					return page, err
+				}
+				parsed, err := parseDocument(hit.Source)
+				if err != nil {
+					return page, err
+				}
+				mapped, err := mapHit(hit.Index, hit.ID, parsed, provider.client.now().UTC())
+				if err != nil {
+					return page, translateError(err)
+				}
+				for _, candidate := range mapped.Entities {
+					if candidate.Type == entity.Type && candidate.Value == entity.Value {
+						page.Entities = append(page.Entities, candidate)
+						found = true
+					}
 				}
 			}
+		}
+		if !found && searchErr != nil {
+			return page, searchErr
 		}
 		if !found && partial == nil {
 			partial = domain.ErrNotFound

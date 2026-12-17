@@ -773,6 +773,10 @@ export interface components {
              * @default 100
              */
             limit: number;
+            /** @description Selected index name or pattern for each source code. The value must match one index configured for that source. Omit a source to use its first configured index. Sources that do not select an index reject this field. */
+            source_indices?: {
+                [key: string]: string;
+            };
         };
         /** @description One source-local group and its event count. */
         EventGroup: {
@@ -826,6 +830,10 @@ export interface components {
             limit: number;
             /** @description Opaque project-bound next_cursor from the previous response with the same filters. Event cursors expire after five minutes without continuation; start a new search on invalid_cursor. */
             cursor?: string;
+            /** @description Selected index name or pattern for each source code. The value must match one index configured for that source. Omit a source to use its first configured index. A cursor stays bound to the index used to open it. */
+            source_indices?: {
+                [key: string]: string;
+            };
         };
         /** @description Merged event page with the entities and relations needed to interpret it. */
         SearchEventsResponse: {
@@ -1136,6 +1144,8 @@ export interface components {
             status: "online" | "degraded" | "offline";
             /** @description Operations implemented by this source. */
             capabilities: components["schemas"]["Capability"][];
+            /** @description Index names or patterns configured for this source. Empty when the source does not select an index. */
+            configured_indices?: string[];
         };
         /** @description One index, alias, or data stream the project credentials can name. */
         SourceIndex: {
@@ -1145,7 +1155,7 @@ export interface components {
         };
         SourceIndexList: {
             items: components["schemas"]["SourceIndex"][];
-            /** @description Index pattern currently stored for the project. Empty when the source has no index scope. */
+            /** @description Default index pattern for the project, the first configured entry. Empty when the source has no index scope. */
             selected: string;
         };
     };

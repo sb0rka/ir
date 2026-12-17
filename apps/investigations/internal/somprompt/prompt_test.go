@@ -12,6 +12,16 @@ func sampleContext() Context {
 	}
 }
 
+func TestBuildNamesStoredSourceIndices(t *testing.T) {
+	t.Parallel()
+	ctx := sampleContext()
+	ctx.SourceIndices = map[string]string{"wazuh": "bench-events-otrf-apt29-day1"}
+	got := Build("Enrich context", "", ctx)
+	if !strings.Contains(got, "- source_indices: wazuh=bench-events-otrf-apt29-day1") || !strings.Contains(got, "gateway_search_events") || !strings.Contains(got, "import_entity_events applies") {
+		t.Fatal(got)
+	}
+}
+
 func TestBuildExpandsURLsAndHeaders(t *testing.T) {
 	t.Parallel()
 

@@ -2,11 +2,14 @@ package wazuh
 
 import (
 	"context"
+	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/sb0rka/ir/apps/gateway/internal/capability"
+	"github.com/sb0rka/ir/apps/gateway/internal/domain"
 	gatewayproxy "github.com/sb0rka/ir/apps/gateway/internal/proxy"
 )
 
@@ -32,7 +35,7 @@ func TestLiveHistoricalWindowsEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := providerReg.Events.(*Provider)
-	access := capability.Access{Basic: &capability.BasicCredentials{Username: username, Password: password}, Index: &capability.IndexScope{Pattern: pattern, DocumentIDField: idField}}
+	access := capability.Access{Basic: &capability.BasicCredentials{Username: username, Password: password}, Indices: []capability.IndexScope{{Pattern: pattern, DocumentIDField: idField}}}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	from := time.Date(2020, 5, 2, 2, 55, 0, 0, time.UTC)
@@ -137,6 +140,75 @@ func TestLiveHistoricalWindowsEvents(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestLiveSelectsAllowlistedIndexes(t *testing.T) {
+	baseURL := os.Getenv("WAZUH_INDEXER_URL")
+	username := os.Getenv("WAZUH_INDEXER_USERNAME")
+	password := os.Getenv("WAZUH_INDEXER_PASSWORD")
+	if baseURL == "" || username == "" || password == "" {
+		t.Skip("set WAZUH_INDEXER_URL, WAZUH_INDEXER_USERNAME and WAZUH_INDEXER_PASSWORD")
+	}
+	providerReg, err := NewProvider(ClientConfig{
+		HTTP: gatewayproxy.HTTPClientConfig{BaseURL: baseURL, Timeout: 30 * time.Second, SkipTLSVerify: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := providerReg.Events.(*Provider)
+	access := capability.Access{
+		Basic: &capability.BasicCredentials{Username: username, Password: password},
+		Indices: []capability.IndexScope{
+			{Pattern: "wazuh-alerts-*", DocumentIDField: "_id"},
+			{Pattern: "bench-events-otrf-apt29-day1", DocumentIDField: "id"},
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	listed, err := events.ListIndices(ctx, access)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, item := range listed {
+		names[item.Name] = true
+	}
+	if !names["bench-events-otrf-apt29-day1"] {
+		t.Fatalf("available indexes = %v", names)
+	}
+
+	benchFrom := time.Date(2020, 5, 2, 2, 55, 0, 0, time.UTC)
+	benchTo := time.Date(2020, 5, 2, 3, 29, 0, 0, time.UTC)
+	bench, err := events.SearchEvents(ctx, access, capability.SearchEventsRequest{
+		TimeFrom: benchFrom, TimeTo: benchTo, FilterLanguage: EventFilterLanguage, Limit: 1,
+		Index: "bench-events-otrf-apt29-day1",
+	})
+	if err != nil || len(bench.Events) != 1 || !strings.HasPrefix(bench.Events[0].Provenance.ExternalID, "bench-events-otrf-apt29-day1/") {
+		t.Fatalf("bench search err=%v events=%d", err, len(bench.Events))
+	}
+	if bench.ReplayCursor != "" {
+		t.Cleanup(func() { _ = events.CloseEventCursor(context.Background(), access, bench.ReplayCursor) })
+	}
+
+	alerts, err := events.SearchEvents(ctx, access, capability.SearchEventsRequest{
+		TimeFrom: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), TimeTo: time.Now().UTC(),
+		FilterLanguage: EventFilterLanguage, Limit: 1, Index: "wazuh-alerts-*",
+	})
+	if err != nil || len(alerts.Events) != 1 || !strings.HasPrefix(alerts.Events[0].Provenance.ExternalID, "wazuh-alerts-") {
+		t.Fatalf("alerts search err=%v events=%d", err, len(alerts.Events))
+	}
+	if alerts.ReplayCursor != "" {
+		t.Cleanup(func() { _ = events.CloseEventCursor(context.Background(), access, alerts.ReplayCursor) })
+	}
+
+	_, err = events.SearchEvents(ctx, access, capability.SearchEventsRequest{
+		TimeFrom: benchFrom, TimeTo: benchTo, FilterLanguage: EventFilterLanguage, Limit: 1, Index: "not-configured",
+	})
+	var request *domain.RequestError
+	if !errors.As(err, &request) || request.Code != "invalid_source_request" {
+		t.Fatalf("unlisted index err=%v", err)
 	}
 }
 

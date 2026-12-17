@@ -240,12 +240,14 @@ export function Select<T extends string>({
   onChange,
   'aria-label': ariaLabel,
   className,
+  size = 'sm',
 }: {
   value: T
   options: ReadonlyArray<{ value: T; label: string }>
   onChange: (value: T) => void
   'aria-label'?: string
   className?: string
+  size?: 'sm' | 'md'
 }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -278,7 +280,10 @@ export function Select<T extends string>({
         aria-expanded={open}
         aria-haspopup="listbox"
         onClick={() => setOpen((current) => !current)}
-        className="inline-flex w-full items-center gap-1.5 rounded border border-border bg-surface-0 py-1.5 pr-2 pl-2.5 text-xs text-fg outline-none focus:border-fg/40"
+        className={clsx(
+          'inline-flex w-full items-center gap-1.5 rounded border border-border bg-surface-0 pr-2 pl-2.5 text-xs text-fg outline-none focus:border-fg/40',
+          size === 'md' ? 'h-9' : 'py-1.5',
+        )}
       >
         <span className="min-w-0 flex-1 truncate text-left">{label}</span>
         <ChevronDown

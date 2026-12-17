@@ -392,6 +392,15 @@ components:
           items:
             type: string
             format: uuid
+        source_indices:
+          type: object
+          additionalProperties:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: >-
+            Index name or pattern selected for each source when this case was
+            opened. Gateway searches for the case should use the same map.
         counters:
           type: object
           description: >-
@@ -696,6 +705,15 @@ components:
           items:
             type: string
             format: uuid
+        source_indices:
+          type: object
+          additionalProperties:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: >-
+            Index name or pattern to use for each source. A child case inherits
+            the parent map when this field is omitted.
     InvestigationPatch:
       type: object
       description: >-

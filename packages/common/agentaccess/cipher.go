@@ -58,10 +58,10 @@ func (c *Cipher) Open(record Configuration) (irconfig.Document, error) {
 	if err != nil {
 		return irconfig.Document{}, fmt.Errorf("decrypt gateway configuration: %w", err)
 	}
-	values, err := irconfig.Parse(plain)
+	parsed, err := irconfig.ParseConfig(plain)
 	if err != nil {
 		return irconfig.Document{}, errors.New("invalid encrypted gateway configuration")
 	}
 	return irconfig.Document{Metadata: irconfig.Metadata{SecretID: record.SecretID, Configured: record.VersionNo > 0,
-		Version: record.VersionNo, UpdatedAt: &record.UpdatedAt}, Value: string(plain), Values: values}, nil
+		Version: record.VersionNo, UpdatedAt: &record.UpdatedAt}, Value: string(plain), Values: parsed.Values, Indexes: parsed.Indexes}, nil
 }

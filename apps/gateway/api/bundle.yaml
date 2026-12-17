@@ -1813,6 +1813,17 @@ components:
           maximum: 1000
           default: 100
           description: Maximum number of groups returned by each selected source.
+        source_indices:
+          type: object
+          additionalProperties:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: >-
+            Selected index name or pattern for each source code. The value must
+            match one index configured for that source. Omit a source to use its
+            first configured index. Sources that do not select an index reject
+            this field.
     EventGroup:
       type: object
       description: One source-local group and its event count.
@@ -1966,6 +1977,17 @@ components:
             Opaque project-bound next_cursor from the previous response with the
             same filters. Event cursors expire after five minutes without
             continuation; start a new search on invalid_cursor.
+        source_indices:
+          type: object
+          additionalProperties:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: >-
+            Selected index name or pattern for each source code. The value must
+            match one index configured for that source. Omit a source to use its
+            first configured index. A cursor stays bound to the index used to
+            open it.
     SearchEventsResponse:
       type: object
       description: >-
@@ -2727,6 +2749,13 @@ components:
           description: Operations implemented by this source.
           items:
             $ref: '#/components/schemas/Capability'
+        configured_indices:
+          type: array
+          description: >-
+            Index names or patterns configured for this source. Empty when the
+            source does not select an index.
+          items:
+            type: string
     SourceIndex:
       type: object
       description: One index, alias, or data stream the project credentials can name.
@@ -2756,8 +2785,8 @@ components:
         selected:
           type: string
           description: >-
-            Index pattern currently stored for the project. Empty when the
-            source has no index scope.
+            Default index pattern for the project, the first configured entry.
+            Empty when the source has no index scope.
   parameters:
     ProjectId:
       name: X-Project-ID

@@ -90,7 +90,7 @@ func (fixture *indexSecretFixture) Resolve(_ context.Context, bearer, project st
 	}
 	access := capability.Access{
 		Basic: &capability.BasicCredentials{Username: "reader", Password: "secret"},
-		Index: &capability.IndexScope{Pattern: "bench-events-otrf-apt29-day1", DocumentIDField: "id"},
+		Indices: []capability.IndexScope{{Pattern: "bench-events-otrf-apt29-day1", DocumentIDField: "id"}},
 	}
 	result := map[string]capability.Access{}
 	for _, name := range names {

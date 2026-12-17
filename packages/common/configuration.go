@@ -87,11 +87,11 @@ func (c *ConfigurationClient) Read(ctx context.Context, bearer, project string) 
 	if revealed.SecretID != secret.SecretID || revealed.Version != secret.Version {
 		return irconfig.Document{}, errors.New("secret version changed")
 	}
-	values, err := irconfig.Parse([]byte(revealed.Value))
+	parsed, err := irconfig.ParseConfig([]byte(revealed.Value))
 	if err != nil {
 		return irconfig.Document{}, &HTTPError{Op: "secret format", StatusCode: http.StatusConflict}
 	}
-	return irconfig.Document{Metadata: secretConfigurationMetadata(secret), Value: revealed.Value, Values: values}, nil
+	return irconfig.Document{Metadata: secretConfigurationMetadata(secret), Value: revealed.Value, Values: parsed.Values, Indexes: parsed.Indexes}, nil
 }
 
 func (c *ConfigurationClient) Put(ctx context.Context, bearer, project string, raw []byte) (irconfig.Metadata, error) {

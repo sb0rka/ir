@@ -53,6 +53,9 @@ func mapHit(index, documentID string, doc document, fetchedAt time.Time) (mapped
 		title = windowsTitle(doc)
 	}
 	if title == "" {
+		title = telemetryTitle(doc)
+	}
+	if title == "" {
 		title = "Wazuh event"
 	}
 	eventType := mapEventType(groups)
@@ -60,6 +63,8 @@ func mapHit(index, documentID string, doc document, fetchedAt time.Time) (mapped
 		winType := mapWindowsEventType(doc.str("data.win.system.channel"), doc.str("data.win.system.providerName"), doc.str("data.win.system.eventID"))
 		if winType != "" {
 			eventType = winType
+		} else if telemetryType := mapTelemetryEventType(doc); telemetryType != "" {
+			eventType = telemetryType
 		}
 	}
 	windows := windowsContextActive(groups, doc)
@@ -217,6 +222,11 @@ func addFamilyContext(builder *entityBuilder, doc document, groups []string) {
 	}
 
 	eventType := mapEventType(groups)
+	builder.add("host", doc.str("host.name"), "object")
+	builder.add("host", doc.str("data.system_name"), "object")
+	builder.add("ip", doc.str("host.ip"), "mentions")
+	builder.add("ip", doc.str("network.destination_ip"), "dst")
+	builder.add("file", doc.str("file.path"), "file")
 	srcIP := builder.add("ip", doc.str("data.srcip"), "src")
 	dstIP := builder.add("ip", doc.str("data.dstip"), "dst")
 	srcUser := builder.add("account", doc.str("data.srcuser"), "actor")

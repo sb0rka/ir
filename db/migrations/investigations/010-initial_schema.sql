@@ -105,6 +105,8 @@ CREATE TABLE IF NOT EXISTS investigations (
     version INTEGER DEFAULT 1 NOT NULL,
     agent_runs INTEGER DEFAULT 0 NOT NULL
         CHECK (agent_runs >= 0),
+    source_indices JSONB DEFAULT '{}'::jsonb NOT NULL
+        CHECK (jsonb_typeof(source_indices) = 'object'),
     is_deleted BOOLEAN DEFAULT false NOT NULL,
 
     created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,

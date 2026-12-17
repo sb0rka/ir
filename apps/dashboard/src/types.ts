@@ -219,6 +219,8 @@ export interface Investigation {
   timelineRange?: [number, number]
   version?: number
   somWorkspaceIds?: string[]
+  /** Index name or pattern selected per source code, for example wazuh → bench-events-*. */
+  sourceIndices?: Record<string, string>
 }
 
 export interface FilterChip {
@@ -260,6 +262,7 @@ export interface QueryHistoryEntry {
   groupValues?: (string | null)[]
   /** Present for multi-source event searches. Older entries stay PDQL-only. */
   eventQuery?: EventQuery
+  sourceIndices?: Record<string, string>
 }
 
 /** One source-local (or merged) event group from Gateway aggregate. */
@@ -301,6 +304,8 @@ export interface ContextQueueState {
   pdql: string
   timeInterval: TimeInterval
   queueSource: QueueSource
+  /** Selected index name or pattern per source code. */
+  sourceIndices: Record<string, string>
   groupValues: (string | null)[]
   eventGroups: EventGroupItem[]
   executedFingerprint: string | null

@@ -608,6 +608,9 @@ type AggregateEventsRequest struct {
 	// Sort Ordered group sort rules. A field must be count or one of group_by; defaults to count descending.
 	Sort *[]EventSort `json:"sort,omitempty"`
 
+	// SourceIndices Selected index name or pattern for each source code. The value must match one index configured for that source. Omit a source to use its first configured index. Sources that do not select an index reject this field.
+	SourceIndices *map[string]string `json:"source_indices,omitempty"`
+
 	// Sources Source codes to query; omit to use every allowed event source.
 	Sources *[]string `json:"sources,omitempty"`
 
@@ -1209,6 +1212,9 @@ type SearchEventsRequest struct {
 	// Sort Ordered source event sort rules. Currently supported by pt-maxpatrol-siem and wazuh.
 	Sort *[]EventSort `json:"sort,omitempty"`
 
+	// SourceIndices Selected index name or pattern for each source code. The value must match one index configured for that source. Omit a source to use its first configured index. A cursor stays bound to the index used to open it.
+	SourceIndices *map[string]string `json:"source_indices,omitempty"`
+
 	// Sources Source codes to query; omit to use every allowed source with event search.
 	Sources *[]string `json:"sources,omitempty"`
 
@@ -1366,6 +1372,9 @@ type Source struct {
 	// Code Stable source identifier used in requests and provenance.
 	Code string `json:"code"`
 
+	// ConfiguredIndices Index names or patterns configured for this source. Empty when the source does not select an index.
+	ConfiguredIndices *[]string `json:"configured_indices,omitempty"`
+
 	// Kind Functional class of the security product.
 	Kind SourceKind `json:"kind"`
 
@@ -1429,7 +1438,7 @@ type SourceIndexKind string
 type SourceIndexList struct {
 	Items []SourceIndex `json:"items"`
 
-	// Selected Index pattern currently stored for the project. Empty when the source has no index scope.
+	// Selected Default index pattern for the project, the first configured entry. Empty when the source has no index scope.
 	Selected string `json:"selected"`
 }
 

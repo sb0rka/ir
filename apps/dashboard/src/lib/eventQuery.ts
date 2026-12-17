@@ -343,9 +343,11 @@ export function eventQueryFingerprint(
   interval: TimeInterval,
   groupValues: (string | null)[] = [],
   sources: EventSourceMeta[] = [],
+  sourceIndices: Record<string, string> = {},
 ): string {
   const described = describeEventQuery(query, sources, groupValues)
   return JSON.stringify({
+    sourceIndices,
     hosts: described.hosts,
     ips: described.ips,
     language: described.language,

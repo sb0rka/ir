@@ -473,6 +473,9 @@ type Investigation struct {
 	// SomWorkspaceIds SOM workspaces linked to this investigation.
 	SomWorkspaceIds []openapi_types.UUID `json:"som_workspace_ids"`
 
+	// SourceIndices Index name or pattern selected for each source when this case was opened. Gateway searches for the case should use the same map.
+	SourceIndices *map[string]string `json:"source_indices,omitempty"`
+
 	// Status Whether work is still going on. Independent of the verdict: a case can be open with no verdict yet, and closing requires one.
 	Status InvestigationStatus `json:"status"`
 
@@ -505,6 +508,9 @@ type InvestigationCreate struct {
 
 	// SomWorkspaceIds SOM workspaces to link to the new investigation.
 	SomWorkspaceIds []openapi_types.UUID `json:"som_workspace_ids"`
+
+	// SourceIndices Index name or pattern to use for each source. A child case inherits the parent map when this field is omitted.
+	SourceIndices *map[string]string `json:"source_indices,omitempty"`
 
 	// Title What is being investigated.
 	Title string `json:"title"`
@@ -2502,6 +2508,9 @@ type GetInvestigationTree200JSONResponse []struct {
 
 	// SomWorkspaceIds SOM workspaces linked to this investigation.
 	SomWorkspaceIds []openapi_types.UUID `json:"som_workspace_ids"`
+
+	// SourceIndices Index name or pattern selected for each source when this case was opened. Gateway searches for the case should use the same map.
+	SourceIndices *map[string]string `json:"source_indices,omitempty"`
 
 	// Status Whether work is still going on. Independent of the verdict: a case can be open with no verdict yet, and closing requires one.
 	Status InvestigationStatus `json:"status"`

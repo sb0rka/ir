@@ -20,11 +20,13 @@ const initial = {
   contextQueue: useAppStore.getState().contextQueue,
   investigations: useAppStore.getState().investigations,
   contextEvents: useAppStore.getState().contextEvents,
+  eventQuery: structuredClone(useAppStore.getState().eventQuery),
+  sourceIndices: useAppStore.getState().sourceIndices,
 }
 
 afterEach(() => {
   vi.restoreAllMocks()
-  useAppStore.setState(initial)
+  useAppStore.setState({ ...initial, eventQuery: structuredClone(initial.eventQuery) })
 })
 
 function alertStub(id: string): AlertEvent {
@@ -546,9 +548,18 @@ describe('event queue snapshots', () => {
       queuePdql: pdql,
       queueSource: 'events',
       groupValues: ['dc01'],
+      sourceIndices: { wazuh: 'bench-events-otrf-apt29-day1' },
+      executedFingerprint: 'stale',
     })
 
     await useAppStore.getState().startInvestigation(['evt-1'], 'Case')
+    expect(irApi.createInvestigation).toHaveBeenCalledWith(expect.objectContaining({
+      sourceIndices: { wazuh: 'bench-events-otrf-apt29-day1' },
+    }))
+    expect(useAppStore.getState().contextQueue['inv-new']?.sourceIndices).toEqual({ wazuh: 'bench-events-otrf-apt29-day1' })
+    useAppStore.getState().setQueueSourceIndex('wazuh', 'wazuh-alerts-*')
+    expect(useAppStore.getState().sourceIndices.wazuh).toBe('wazuh-alerts-*')
+    expect(useAppStore.getState().executedFingerprint).toBeNull()
 
     expect(remember).toHaveBeenCalledWith(
       'inv-new',

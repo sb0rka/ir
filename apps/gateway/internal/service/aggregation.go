@@ -26,6 +26,7 @@ type AggregateEventsRequest struct {
 	GroupBy        []string
 	Sort           []capability.EventSort
 	Limit          int
+	SourceIndices  map[string]string
 }
 
 type AggregateEventsResult struct {
@@ -65,6 +66,9 @@ func (service *Service) AggregateEvents(ctx context.Context, access ProjectAcces
 	if len(providers) == 0 {
 		return AggregateEventsResult{}, fmt.Errorf("%w: no selected source supports event aggregation", domain.ErrUnsupportedCapability)
 	}
+	if err := validateSourceIndexKeys(providers, request.SourceIndices); err != nil {
+		return AggregateEventsResult{}, err
+	}
 
 	type providerResult struct {
 		source string
@@ -79,6 +83,10 @@ func (service *Service) AggregateEvents(ctx context.Context, access ProjectAcces
 		go func() {
 			var page capability.EventGroupPage
 			callErr := service.callProvider(requestCtx, access, provider, func(attemptCtx context.Context, providerAccess capability.Access) error {
+				index, indexErr := sourceIndex(provider, request.SourceIndices)
+				if indexErr != nil {
+					return indexErr
+				}
 				var innerErr error
 				page, innerErr = provider.EventAggregation.AggregateEvents(attemptCtx, providerAccess, capability.AggregateEventsRequest{
 					TimeFrom:     request.TimeRange.From,
@@ -88,6 +96,7 @@ func (service *Service) AggregateEvents(ctx context.Context, access ProjectAcces
 					GroupBy: request.GroupBy,
 					Sort:    request.Sort,
 					Limit:   limit,
+					Index:   index,
 				})
 				return innerErr
 			})

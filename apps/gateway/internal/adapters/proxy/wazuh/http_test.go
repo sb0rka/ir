@@ -96,7 +96,7 @@ func TestListIndicesOmitsHiddenNamesAndTreatsForbiddenPatternsAsEmpty(t *testing
 			http.Error(w, "unexpected", http.StatusInternalServerError)
 			return
 		}
-		if strings.Contains(r.URL.EscapedPath(), "wazuh-alerts") || strings.Contains(r.URL.Path, "denied-") {
+		if strings.HasSuffix(r.URL.Path, "/*") || strings.HasSuffix(r.URL.EscapedPath(), "/%2A") || strings.Contains(r.URL.EscapedPath(), "wazuh-alerts") || strings.Contains(r.URL.Path, "denied-") {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -125,8 +125,8 @@ func testProvider(t *testing.T, baseURL string) *Provider {
 
 func testAccess(pattern string) capability.Access {
 	return capability.Access{
-		Basic: &capability.BasicCredentials{Username: "reader", Password: "secret"},
-		Index: &capability.IndexScope{Pattern: pattern, DocumentIDField: "id"},
+		Basic:   &capability.BasicCredentials{Username: "reader", Password: "secret"},
+		Indices: []capability.IndexScope{{Pattern: pattern, DocumentIDField: "id"}},
 	}
 }
 

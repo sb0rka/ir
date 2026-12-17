@@ -39,7 +39,15 @@ func (resolver commonSecretResolver) Resolve(
 	if err != nil {
 		return nil, err
 	}
-	return resolver.catalog.ResolveCredentials(snapshot.Values, names...)
+	records := make(map[string]sources.SourceConfig, len(snapshot.Values))
+	for name, fields := range snapshot.Values {
+		record := sources.SourceConfig{Fields: fields}
+		for _, entry := range snapshot.Indexes[name] {
+			record.Indexes = append(record.Indexes, sources.IndexConfig{Name: entry.Name, DocumentIDField: entry.DocumentIDField})
+		}
+		records[name] = record
+	}
+	return resolver.catalog.ResolveConfiguration(records, names...)
 }
 
 func main() {

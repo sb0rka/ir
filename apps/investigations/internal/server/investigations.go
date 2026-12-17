@@ -91,7 +91,18 @@ func (s *Server) CreateInvestigation(ctx context.Context, request investigations
 	if len(request.Body.SomWorkspaceIds) == 0 {
 		return nil, httperr.New(http.StatusUnprocessableEntity, httperr.CodeValidation, "som_workspace_ids must not be empty")
 	}
-	input := model.InvestigationNew{ProjectID: scope.ProjectID, Title: title, Description: request.Body.Description, Severity: (*string)(request.Body.Severity)}
+	sourceIndices, err := normalizeSourceIndices(request.Body.SourceIndices)
+	if err != nil {
+		return nil, err
+	}
+	if request.Body.ParentId != nil && request.Body.SourceIndices == nil {
+		parent, err := s.db.GetInvestigation(ctx, scope.ProjectID, request.Body.ParentId.String())
+		if err != nil {
+			return nil, storeError(err)
+		}
+		sourceIndices = parent.SourceIndices
+	}
+	input := model.InvestigationNew{ProjectID: scope.ProjectID, Title: title, Description: request.Body.Description, Severity: (*string)(request.Body.Severity), SourceIndices: sourceIndices}
 	if request.Body.ParentId != nil {
 		id := request.Body.ParentId.String()
 		input.ParentID = &id
@@ -958,13 +969,46 @@ func importResult(stats model.ImportStats) (investigations.ContextImportResult, 
 	return out, nil
 }
 
+func normalizeSourceIndices(raw *map[string]string) (map[string]string, error) {
+	if raw == nil {
+		return map[string]string{}, nil
+	}
+	if len(*raw) > 16 {
+		return nil, httperr.New(http.StatusUnprocessableEntity, httperr.CodeValidation, "source_indices contains too many sources")
+	}
+	out := make(map[string]string, len(*raw))
+	for key, value := range *raw {
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+		if key == "" || value == "" || len(key) > 64 || len(value) > 256 || strings.ContainsAny(key, " \r\n\x00") || strings.ContainsAny(value, " \r\n\x00") {
+			return nil, httperr.New(http.StatusUnprocessableEntity, httperr.CodeValidation, "source_indices keys and values must be nonempty index names")
+		}
+		if _, exists := out[key]; exists {
+			return nil, httperr.New(http.StatusUnprocessableEntity, httperr.CodeValidation, "source_indices contains a duplicate source")
+		}
+		out[key] = value
+	}
+	return out, nil
+}
+
+func sourceIndicesCopy(indices map[string]string) *map[string]string {
+	if len(indices) == 0 {
+		return nil
+	}
+	copied := make(map[string]string, len(indices))
+	for key, value := range indices {
+		copied[key] = value
+	}
+	return &copied
+}
+
 func convertInvestigation(inv model.Investigation) (investigations.Investigation, error) {
 	id, err := dbUUID(inv.ID)
 	if err != nil {
 		return investigations.Investigation{}, err
 	}
 	origin := investigations.Origin(inv.Origin)
-	out := investigations.Investigation{Id: id, ProjectId: inv.ProjectID, Title: inv.Title, Description: inv.Description, Status: investigations.InvestigationStatus(inv.Status), Severity: (*investigations.Severity)(inv.Severity), Verdict: (*investigations.Verdict)(inv.Verdict), VerdictReason: inv.VerdictReason, Confidence: inv.Confidence, Origin: &origin, OriginRef: inv.OriginRef, Version: inv.Version, SomWorkspaceIds: []uuid.UUID{}, CreatedAt: inv.CreatedAt, UpdatedAt: inv.UpdatedAt, ClosedAt: inv.ClosedAt}
+	out := investigations.Investigation{Id: id, ProjectId: inv.ProjectID, Title: inv.Title, Description: inv.Description, Status: investigations.InvestigationStatus(inv.Status), Severity: (*investigations.Severity)(inv.Severity), Verdict: (*investigations.Verdict)(inv.Verdict), VerdictReason: inv.VerdictReason, Confidence: inv.Confidence, Origin: &origin, OriginRef: inv.OriginRef, Version: inv.Version, SomWorkspaceIds: []uuid.UUID{}, CreatedAt: inv.CreatedAt, UpdatedAt: inv.UpdatedAt, ClosedAt: inv.ClosedAt, SourceIndices: sourceIndicesCopy(inv.SourceIndices)}
 	out.Counters.Children = inv.Counters.Children
 	out.Counters.Findings = inv.Counters.Findings
 	out.Counters.Sessions = inv.Counters.Sessions

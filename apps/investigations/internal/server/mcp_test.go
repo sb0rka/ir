@@ -30,10 +30,11 @@ type mcpRecordingDB struct {
 	listProjectID  string
 	listLimit      int
 	listFilter     model.InvestigationFilter
+	sourceIndices  map[string]string
 }
 
 func (db *mcpRecordingDB) GetInvestigation(_ context.Context, projectID, investigationID string) (model.Investigation, error) {
-	return model.Investigation{ID: investigationID, ProjectID: projectID}, nil
+	return model.Investigation{ID: investigationID, ProjectID: projectID, SourceIndices: db.sourceIndices}, nil
 }
 
 func (db *mcpRecordingDB) ImportContext(_ context.Context, request model.ImportRequest) (model.ImportStats, error) {
@@ -108,7 +109,7 @@ func TestMCPInitializeAndListTools(t *testing.T) {
 			t.Fatalf("tools/list missing %s: %s", name, listed.Body.String())
 		}
 	}
-	for _, field := range []string{"event_id", "entity_id", "node_id", "event_ref", "entity_ref", "source_event_id", "source_entity_id", "filter", "sort", "why"} {
+	for _, field := range []string{"event_id", "entity_id", "node_id", "event_ref", "entity_ref", "source_event_id", "source_entity_id", "filter", "sort", "why", "source_indices", "configured_indices"} {
 		if !strings.Contains(listed.Body.String(), field) {
 			t.Fatalf("tools/list schema missing %s: %s", field, listed.Body.String())
 		}
@@ -498,8 +499,9 @@ func TestMCPImportEntityEventsByEntityID(t *testing.T) {
 			},
 			Occurrences: []model.EntityOccurrence{{InvestigationID: "11111111-1111-1111-1111-111111111111"}},
 		},
-		timelineFrom: &from,
-		timelineTo:   &to,
+		timelineFrom:  &from,
+		timelineTo:    &to,
+		sourceIndices: map[string]string{"wazuh": "bench-events-otrf-apt29-day1"},
 	}
 	server := &Server{db: db, gateway: gatewayclient.New(gatewayclient.Config{BearerResolver: fixtureGatewayBearer, BaseURL: gateway.URL})}
 	request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(
@@ -524,6 +526,9 @@ func TestMCPImportEntityEventsByEntityID(t *testing.T) {
 		(*searchRequest.Sort)[0].Field != "time" || (*searchRequest.Sort)[0].Direction != gatewaycontract.Asc {
 		t.Fatalf("filter/sort were not forwarded to search: %#v", searchRequest)
 	}
+	if searchRequest.SourceIndices == nil || (*searchRequest.SourceIndices)["wazuh"] != "bench-events-otrf-apt29-day1" {
+		t.Fatalf("investigation source_indices were not applied: %#v", searchRequest.SourceIndices)
+	}
 	if resolveCalls != 0 {
 		t.Fatalf("unexpected resolve calls: %d", resolveCalls)
 	}
@@ -546,6 +551,18 @@ func TestMCPImportEntityEventsByEntityID(t *testing.T) {
 		!strings.Contains(db.request.Nodes[1].Why, "sort time asc") ||
 		!strings.Contains(db.request.Nodes[1].Why, "role actor") {
 		t.Fatalf("imported node why does not describe selection: %#v", db.request.Nodes)
+	}
+	override := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(
+		`{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"gateway_search_events","arguments":{"time_range":{"from":"2025-10-22T00:00:00Z","to":"2025-10-24T00:00:00Z"},"source_indices":{"wazuh":"wazuh-alerts-*"}}}}`))
+	override.Header.Set("Accept", "application/json, text/event-stream")
+	override.Header.Set("Content-Type", "application/json")
+	overrideRecorder := httptest.NewRecorder()
+	server.MCPHandler().ServeHTTP(overrideRecorder, override.WithContext(ctx))
+	if overrideRecorder.Code != http.StatusOK || strings.Contains(overrideRecorder.Body.String(), `"isError":true`) {
+		t.Fatalf("gateway_search_events: status=%d body=%s", overrideRecorder.Code, overrideRecorder.Body.String())
+	}
+	if searchRequest.SourceIndices == nil || (*searchRequest.SourceIndices)["wazuh"] != "wazuh-alerts-*" {
+		t.Fatalf("explicit source_indices were not forwarded: %#v", searchRequest.SourceIndices)
 	}
 }
 

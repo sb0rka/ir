@@ -25,8 +25,8 @@ func (service *Service) ListSourceIndices(ctx context.Context, access ProjectAcc
 	defer cancel()
 	var result SourceIndexList
 	err = service.callProvider(requestCtx, access, provider, func(attemptCtx context.Context, providerAccess capability.Access) error {
-		if providerAccess.Index != nil {
-			result.Selected = providerAccess.Index.Pattern
+		if len(providerAccess.Indices) > 0 {
+			result.Selected = providerAccess.Indices[0].Pattern
 		}
 		var innerErr error
 		result.Items, innerErr = provider.Indices.ListIndices(attemptCtx, providerAccess)
