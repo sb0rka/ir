@@ -295,6 +295,7 @@ interface WorkspaceState {
   hoverEventId: string | null
   expandedEntityIds: Set<string>
   boundInvestigationId: string | null
+  timelineVisible: boolean
 
   /** Rebuild graph from app store for the given investigation */
   bindInvestigation: (investigationId: string | null) => void
@@ -308,6 +309,7 @@ interface WorkspaceState {
   toggleSeverity: (sev: Severity) => void
   toggleEdgeOrigin: (origin: EdgeOrigin) => void
   resetGraphFilters: () => void
+  toggleTimeline: () => void
   expandRelated: (entityId: string) => void
   collapseRelated: (entityId: string) => void
   canExpand: (entityId: string) => boolean
@@ -358,6 +360,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   hoverEventId: null,
   expandedEntityIds: new Set(),
   boundInvestigationId: null,
+  timelineVisible: true,
 
   bindInvestigation: (investigationId) => {
     if (!investigationId) {
@@ -530,6 +533,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       },
     })
   },
+
+  toggleTimeline: () => set({ timelineVisible: !get().timelineVisible }),
 
   canExpand: (entityId) => {
     if (get().expandedEntityIds.has(entityId)) return false
