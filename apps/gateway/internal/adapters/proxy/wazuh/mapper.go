@@ -90,6 +90,7 @@ func mapHit(index, documentID string, doc document, fetchedAt time.Time) (mapped
 		relationIdx: map[string]struct{}{},
 	}
 	addFamilyContext(builder, doc, groups)
+	suppressEchoedFields(attrs, title)
 
 	event := domain.Event{
 		Type:       eventType,
