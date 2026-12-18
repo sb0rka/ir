@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -69,6 +70,23 @@ export function Timeline() {
   )
 }
 
+/** Widest marker. It is centered on its timestamp, so half of it hangs past the edge. */
+const MARKER_MAX_PX = 136
+/** Gap between the marker's outer edge and the track border. */
+const MARKER_EDGE_GAP_PX = 10
+
+/**
+ * Time pad so a centered marker fits inside the track.
+ * The same pixel inset is a minute on a short axis and days on a long one.
+ */
+function edgePadMs(span: number, trackWidth: number): number {
+  if (trackWidth <= 0) return 0
+  const inset = MARKER_MAX_PX / 2 + MARKER_EDGE_GAP_PX
+  const inner = trackWidth - inset * 2
+  if (inner <= trackWidth * 0.1) return span * 0.45
+  return (span * inset) / inner
+}
+
 function TimelineInner({
   windowStart,
   windowEnd,
@@ -89,6 +107,10 @@ function TimelineInner({
   setTimeRange: (range: { start: number; end: number } | null) => void
 }) {
   const span = Math.max(windowEnd - windowStart, 1)
+  const [trackWidth, setTrackWidth] = useState(0)
+  const pad = edgePadMs(span, trackWidth)
+  const displayStart = windowStart - pad
+  const displaySpan = span + pad * 2
   const visible = useMemo(
     () => eventsInRange(events, { start: windowStart, end: windowEnd }),
     [events, windowStart, windowEnd],
@@ -100,18 +122,28 @@ function TimelineInner({
     current: number
   } | null>(null)
 
+  useLayoutEffect(() => {
+    const el = trackRef.current
+    if (!el) return
+    const measure = () => setTrackWidth(el.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
   const xToTime = useCallback(
     (clientX: number) => {
       const el = trackRef.current
-      if (!el) return windowStart
+      if (!el) return displayStart
       const rect = el.getBoundingClientRect()
       const ratio = clamp((clientX - rect.left) / rect.width, 0, 1)
-      return windowStart + ratio * span
+      return displayStart + ratio * displaySpan
     },
-    [span, windowStart],
+    [displaySpan, displayStart],
   )
 
-  const timeToPct = (t: number) => ((t - windowStart) / span) * 100
+  const timeToPct = (t: number) => ((t - displayStart) / displaySpan) * 100
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('[data-marker]')) return
@@ -138,6 +170,9 @@ function TimelineInner({
     e.currentTarget.releasePointerCapture(e.pointerId)
   }
 
+  const coversWindow =
+    range.start <= windowStart + span * 0.001 &&
+    range.end >= windowEnd - span * 0.001
   const brushPct = brushing
     ? {
         left: timeToPct(Math.min(brushing.origin, brushing.current)),
@@ -145,18 +180,20 @@ function TimelineInner({
           timeToPct(brushing.current) - timeToPct(brushing.origin),
         ),
       }
-    : {
-        left: timeToPct(range.start),
-        width: timeToPct(range.end) - timeToPct(range.start),
-      }
+    : coversWindow
+      ? { left: 0, width: 100 }
+      : {
+          left: timeToPct(range.start),
+          width: timeToPct(range.end) - timeToPct(range.start),
+        }
 
   const ticks = useMemo(() => {
     const count = 6
     return Array.from({ length: count + 1 }, (_, i) => {
-      const t = windowStart + (span * i) / count
+      const t = displayStart + (displaySpan * i) / count
       return { t, pct: (i / count) * 100 }
     })
-  }, [span, windowStart])
+  }, [displaySpan, displayStart])
 
   const rangeActive =
     range.start > windowStart + span * 0.001 ||
@@ -244,7 +281,7 @@ function TimelineInner({
                   ? 'var(--accent-soft)'
                   : `color-mix(in srgb, ${color} 12%, var(--bg-node))`,
                 opacity: inRange ? 1 : 0.25,
-                maxWidth: 136,
+                maxWidth: MARKER_MAX_PX,
                 boxShadow: ev.isSeed
                   ? `0 0 0 1px var(--bg), 0 0 0 2px var(--text)`
                   : undefined,

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import {
   Bot,
+  ChartGantt,
   ChevronsLeft,
   ChevronsRight,
   CircleX,
@@ -12,6 +13,7 @@ import {
   Undo2,
 } from 'lucide-react'
 import { useAppStore, type SidebarSectionId } from '../store/appStore'
+import { useWorkspaceStore } from '../state/useWorkspaceStore'
 import { clsx } from '../lib/utils'
 import { AgentSection } from './AgentPanel'
 import { CloseInvestigationModal } from './CloseInvestigationModal'
@@ -70,6 +72,8 @@ const SECTIONS: SidebarSectionDef[] = [
 export function WorkspaceSidebar({ investigationId }: { investigationId: string }) {
   const sectionId = useAppStore((s) => s.sidebarSection)
   const setSection = useAppStore((s) => s.setSidebarSection)
+  const timelineVisible = useWorkspaceStore((s) => s.timelineVisible)
+  const toggleTimeline = useWorkspaceStore((s) => s.toggleTimeline)
   const inv = useAppStore((s) => s.investigations[investigationId])
   const view = inv?.view ?? 'graph'
   const update = useAppStore((s) => s.updateInvestigation)
@@ -207,6 +211,18 @@ export function WorkspaceSidebar({ investigationId }: { investigationId: string 
               </button>
             )
           })}
+          <button
+            type="button"
+            title={expanded ? undefined : 'Таймлайн'}
+            aria-pressed={timelineVisible}
+            onClick={toggleTimeline}
+            className={railBtn(timelineVisible)}
+          >
+            <ChartGantt className="h-4 w-4 shrink-0" />
+            {expanded ? (
+              <span className="min-w-0 flex-1 truncate text-left text-xs">Таймлайн</span>
+            ) : null}
+          </button>
         </div>
 
         <div
