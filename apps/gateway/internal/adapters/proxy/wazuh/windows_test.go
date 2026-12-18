@@ -154,11 +154,19 @@ func TestSecurityProcessCreateAndPowerShell(t *testing.T) {
 	if script.Event.Type != "script.execution" || script.Event.Attributes["data.win.eventdata.scriptBlockText"] != "Get-Process" {
 		t.Fatalf("4104 = %s %#v", script.Event.Type, script.Event.Attributes["data.win.eventdata.scriptBlockText"])
 	}
-	if _, ok := script.Event.Attributes["full_log"]; ok {
-		t.Fatal("full_log was projected")
+	stored := mustMapJSON(t, `{
+		"timestamp":"2021-05-16T17:13:14Z",
+		"source_data_id":"931c73b1221840579f5256214508fa0a",
+		"source_dataset":"beth",
+		"full_log":"original line",
+		"syscall":{"args":[{"name":"pathname","type":"char*","value":"/etc/passwd"}]},
+		"dns":{"query_type":["A"],"answer_ttl":[17]}
+	}`)
+	if stored.Event.Attributes["source_data_id"] != "931c73b1221840579f5256214508fa0a" || stored.Event.Attributes["source_dataset"] != "beth" || stored.Event.Attributes["full_log"] != "original line" {
+		t.Fatalf("stored identity = %#v", stored.Event.Attributes["source_data_id"])
 	}
-	if _, ok := script.Event.Attributes["otrf.dataset"]; ok {
-		t.Fatal("dataset metadata was projected")
+	if stored.Event.Attributes["syscall.args.0.value"] != "/etc/passwd" || stored.Event.Attributes["dns.query_type"] != `["A"]` || stored.Event.Attributes["dns.answer_ttl"] != "[17]" {
+		t.Fatalf("stored payload = %#v", stored.Event.Attributes)
 	}
 }
 

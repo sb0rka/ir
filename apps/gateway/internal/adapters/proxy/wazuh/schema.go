@@ -10,7 +10,7 @@ type searchRequest struct {
 	Query          map[string]any   `json:"query"`
 	Sort           []map[string]any `json:"sort,omitempty"`
 	SearchAfter    []any            `json:"search_after,omitempty"`
-	Source         sourceFilter     `json:"_source"`
+	Source         *sourceFilter    `json:"_source,omitempty"`
 	Aggregations   map[string]any   `json:"aggs,omitempty"`
 }
 

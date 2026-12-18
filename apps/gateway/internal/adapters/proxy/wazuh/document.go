@@ -97,6 +97,55 @@ func (doc document) float(path string) (float64, bool) {
 	}
 }
 
+// addStoredFields copies every stored leaf onto the event. Catalog attributes
+// keep their typed values. A longer stored string replaces a shortened copy.
+func addStoredFields(attrs map[string]any, doc document) {
+	stored := map[string]any{}
+	flattenStored("", doc.values, stored)
+	for key, value := range stored {
+		existing, exists := attrs[key]
+		if !exists {
+			attrs[key] = value
+			continue
+		}
+		previous, prevOK := existing.(string)
+		next, nextOK := value.(string)
+		if prevOK && nextOK && len(next) > len(previous) {
+			attrs[key] = next
+		}
+	}
+}
+
+func flattenStored(prefix string, value any, out map[string]any) {
+	switch item := value.(type) {
+	case map[string]any:
+		for key, child := range item {
+			path := key
+			if prefix != "" {
+				path = prefix + "." + key
+			}
+			flattenStored(path, child, out)
+		}
+	case []any:
+		if prefix == "" {
+			return
+		}
+		if encoded, err := json.Marshal(item); err == nil {
+			out[prefix] = string(encoded)
+		}
+		for index, child := range item {
+			flattenStored(prefix+"."+strconv.Itoa(index), child, out)
+		}
+	default:
+		if prefix == "" {
+			return
+		}
+		if text, ok := scalarString(item); ok {
+			out[prefix] = text
+		}
+	}
+}
+
 func scalarString(value any) (string, bool) {
 	switch v := value.(type) {
 	case string:

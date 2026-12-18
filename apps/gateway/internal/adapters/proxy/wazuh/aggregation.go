@@ -129,7 +129,7 @@ func (provider *Provider) AggregateEvents(ctx context.Context, access capability
 		if after != nil {
 			composite["after"] = after
 		}
-		response, err := provider.client.search(ctx, access, searchRequest{Size: 0, PIT: &pointInTime{ID: pit, KeepAlive: pitKeepAlive}, Query: query, Source: sourceFilter{Includes: []string{"id"}}, Aggregations: map[string]any{"groups": map[string]any{"composite": composite}}}, scope)
+		response, err := provider.client.search(ctx, access, searchRequest{Size: 0, PIT: &pointInTime{ID: pit, KeepAlive: pitKeepAlive}, Query: query, Source: &sourceFilter{Includes: []string{"id"}}, Aggregations: map[string]any{"groups": map[string]any{"composite": composite}}}, scope)
 		if err != nil {
 			return capability.EventGroupPage{}, err
 		}

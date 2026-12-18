@@ -129,18 +129,6 @@ func TestLiveHistoricalWindowsEvents(t *testing.T) {
 	if powershell.Total == nil || *powershell.Total < 1 || powershell.Events[0].Attributes["data.win.eventdata.scriptBlockText"] == "" {
 		t.Fatalf("4104 total=%v", powershell.Total)
 	}
-	for _, event := range []capability.EventPage{page, network, accessEvents, security, powershell} {
-		for _, item := range event.Events {
-			if _, ok := item.Attributes["full_log"]; ok {
-				t.Fatal("full_log reached the event")
-			}
-			for key := range item.Attributes {
-				if len(key) >= 4 && key[:4] == "otrf" {
-					t.Fatalf("dataset field %s reached the event", key)
-				}
-			}
-		}
-	}
 }
 
 func TestLiveSelectsAllowlistedIndexes(t *testing.T) {
