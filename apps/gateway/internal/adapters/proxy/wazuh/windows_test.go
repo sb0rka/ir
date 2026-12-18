@@ -347,8 +347,58 @@ func TestWindowsFieldQueries(t *testing.T) {
 	if pid["term"].(map[string]any)["normalized.processId"].(map[string]any)["value"] != int64(8524) {
 		t.Fatalf("numeric pid query = %#v", pid)
 	}
-	if _, err := dqlToQuery(`otrf.dataset:apt29`); err == nil {
-		t.Fatal("dataset field was accepted")
+	eventID, err := dqlToQuery(`event.id:1003`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eventID["term"].(map[string]any)["event.id"].(map[string]any)["value"] != int64(1003) {
+		t.Fatalf("event id query = %#v", eventID)
+	}
+	dataset, err := dqlToQuery(`otrf.dataset:"otrf:security-datasets:apt29-day1-manual"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dataset["term"].(map[string]any)["otrf.dataset"].(map[string]any)["value"] != "otrf:security-datasets:apt29-day1-manual" {
+		t.Fatalf("dataset query = %#v", dataset)
+	}
+	joinKey, err := dqlToQuery(`source_data_id:6852df1a-ceb6-5167-a8df-143950db01a2`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joinKey["term"].(map[string]any)["source_data_id"].(map[string]any)["value"] != "6852df1a-ceb6-5167-a8df-143950db01a2" {
+		t.Fatalf("source_data_id query = %#v", joinKey)
+	}
+	returned, err := dqlToQuery(`syscall.return_value:-2`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if returned["term"].(map[string]any)["syscall.return_value"].(map[string]any)["value"] != int64(-2) {
+		t.Fatalf("return value query = %#v", returned)
+	}
+	gdpr, err := dqlToQuery(`rule.gdpr:IV_35.7.d`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ = json.Marshal(gdpr)
+	if !strings.Contains(string(encoded), "rule.gdpr.keyword") {
+		t.Fatalf("compliance query misses the keyword subfield: %s", encoded)
+	}
+	mail, err := dqlToQuery(`rule.mail:false`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mail["term"].(map[string]any)["rule.mail"].(map[string]any)["value"] != false {
+		t.Fatalf("mail query = %#v", mail)
+	}
+	access, err := dqlToQuery(`data.win.eventdata.signatureStatus:Valid`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if access["term"].(map[string]any)["data.win.eventdata.signatureStatus"].(map[string]any)["value"] != "Valid" {
+		t.Fatalf("unlisted eventdata query = %#v", access)
+	}
+	if _, err := dqlToQuery(`full_log:clamav`); err == nil {
+		t.Fatal("full_log was accepted")
 	}
 	if _, err := sortClauses([]capability.EventSort{{Field: "data.win.eventdata.commandLine", Direction: "asc"}}, "_id"); err == nil {
 		t.Fatal("text field was sortable")
@@ -382,14 +432,17 @@ func TestWindowsFieldQueries(t *testing.T) {
 	if !seen["normalized.processGuid"].Sort || !seen["normalized.processId"].Sort {
 		t.Fatal("process identifiers were not sortable")
 	}
-	for _, forbidden := range []string{"otrf.dataset", "full_log"} {
-		if _, ok := seen[forbidden]; ok {
-			t.Fatalf("%s is exposed", forbidden)
+	for _, name := range []string{"otrf.dataset", "source_data_id", "syscall.return_value", "rule.gdpr"} {
+		if _, ok := seen[name]; !ok {
+			t.Fatalf("field %s is not described", name)
 		}
-		for _, path := range sourceIncludes {
-			if path == forbidden || strings.HasPrefix(path, "otrf.") {
-				t.Fatalf("projection includes %s", path)
-			}
+	}
+	if _, ok := seen["full_log"]; ok {
+		t.Fatal("full_log is exposed")
+	}
+	for _, path := range sourceIncludes {
+		if path == "full_log" {
+			t.Fatal("projection includes full_log")
 		}
 	}
 	fields, err := entityFields("process", "{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}")

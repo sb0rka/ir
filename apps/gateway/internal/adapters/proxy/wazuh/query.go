@@ -203,6 +203,9 @@ func groupValueFilters(groupBy []string, groupValues []*string) ([]any, error) {
 // PIT fixes the documents, but relative date math would still change the query
 // between pages. Accept only values independent of the vendor's current clock.
 func validFieldLiteral(spec fieldSpec, value string) bool {
+	if spec.Type == fieldBoolean {
+		return strings.EqualFold(value, "true") || strings.EqualFold(value, "false")
+	}
 	if spec.Type != fieldLong && spec.Type != fieldDate {
 		return true
 	}
