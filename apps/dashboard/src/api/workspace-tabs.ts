@@ -2,7 +2,6 @@ import { getProjectId } from './env'
 
 export interface PersistedWorkspaceTabs {
   openIds: string[]
-  activeTab: string
 }
 
 function storageKey(projectId: string): string {
@@ -24,24 +23,20 @@ export function readWorkspaceTabs(): PersistedWorkspaceTabs | null {
     const openIds = parsed.openIds.filter(
       (id): id is string => typeof id === 'string' && id.length > 0 && !isPinned(id),
     )
-    const activeTab =
-      typeof parsed.activeTab === 'string' && parsed.activeTab
-        ? parsed.activeTab
-        : 'investigations'
-    return { openIds, activeTab }
+    return { openIds }
   } catch {
     return null
   }
 }
 
-export function writeWorkspaceTabs(tabs: string[], activeTab: string): void {
+export function writeWorkspaceTabs(tabs: string[]): void {
   const projectId = getProjectId()
   if (!projectId) return
   const openIds = tabs.filter((tab) => !isPinned(tab))
   try {
     localStorage.setItem(
       storageKey(projectId),
-      JSON.stringify({ openIds, activeTab } satisfies PersistedWorkspaceTabs),
+      JSON.stringify({ openIds } satisfies PersistedWorkspaceTabs),
     )
   } catch {
     /* Persistence is best-effort; the in-memory tab bar still works. */

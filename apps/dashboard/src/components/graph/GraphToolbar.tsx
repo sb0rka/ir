@@ -1,5 +1,5 @@
 import { type ReactNode } from 'react'
-import { RotateCcw } from 'lucide-react'
+import { Copy, RotateCcw } from 'lucide-react'
 import { useWorkspaceStore } from '../../state/useWorkspaceStore'
 import {
   ALL_ENTITY_TYPES,
@@ -81,14 +81,27 @@ export function GraphToolbar() {
         ))}
       </FilterGroup>
 
-      <button
-        type="button"
-        onClick={resetGraphFilters}
-        disabled={!filtered}
-        className="ml-auto inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-transparent px-2 py-1 text-xs text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] disabled:opacity-35"
-      >
-        <RotateCcw size={12} /> Сбросить фильтры
-      </button>
+      <div className="ml-auto flex items-center gap-1">
+        <button
+          type="button"
+          onClick={resetGraphFilters}
+          disabled={!filtered}
+          className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-transparent px-2 py-1 text-xs text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] disabled:opacity-35"
+        >
+          <RotateCcw size={12} /> Сбросить фильтры
+        </button>
+        <button
+          type="button"
+          title="Скопировать ID"
+          aria-label="Скопировать ID"
+          onClick={() => {
+            void navigator.clipboard.writeText(activeInvestigation.id)
+          }}
+          className="inline-flex items-center justify-center rounded-md border border-[var(--border)] bg-transparent p-1 text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+        >
+          <Copy size={12} />
+        </button>
+      </div>
     </header>
   )
 }

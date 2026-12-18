@@ -59,6 +59,13 @@ import {
 import { resolveInvestigationTableSearchColumn } from '../components/investigationTableColumns'
 import { readWorkspaceTabs, writeWorkspaceTabs } from '../api/workspace-tabs'
 import {
+  adoptLocation,
+  applyLocation,
+  bindWorkspaceLocation,
+  currentLocationTab,
+  showTab,
+} from '../lib/workspaceLocation'
+import {
   readEventQueueSnapshot,
   rememberEventQueueSnapshots,
 } from '../api/eventQueueSnapshots'
@@ -767,10 +774,15 @@ async function restoreWorkspaceTabs(
   get: () => AppState,
   set: (partial: Partial<AppState>) => void,
 ): Promise<void> {
+  const urlTab = currentLocationTab()
   const saved = readWorkspaceTabs()
-  if (!saved) return
+  const openIds = [...new Set((saved?.openIds ?? []).filter((id) => !isPinnedTab(id)))]
+  if (urlTab && !isPinnedTab(urlTab) && !openIds.includes(urlTab)) openIds.push(urlTab)
+  if (openIds.length === 0) {
+    applyLocation()
+    return
+  }
 
-  const openIds = [...new Set(saved.openIds.filter((id) => !isPinnedTab(id)))]
   const missing = openIds.filter((id) => !get().investigations[id])
   const fetched: Investigation[] = []
   const gone = new Set<string>()
@@ -787,20 +799,20 @@ async function restoreWorkspaceTabs(
 
   const investigations = mergeListed(get().investigations, fetched)
   const kept = openIds.filter((id) => {
+    if (urlTab != null && id === urlTab) return true
     if (gone.has(id)) return false
     return investigations[id]?.status !== 'closed'
   })
   const tabs: TabId[] = [...PINNED_TABS, ...kept]
-  const activeTab = tabs.includes(saved.activeTab)
-    ? saved.activeTab
-    : (kept[kept.length - 1] ?? 'investigations')
 
   set({
     investigations,
     tabs,
-    activeTab,
   })
+  applyLocation()
 }
+
+const startingTab = typeof window === 'undefined' ? 'queue' : adoptLocation()
 
 function collectSubtreeIds(
   rootId: string,
@@ -844,8 +856,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   expandedCorrelationIds: [],
   inspectedQueueItem: null,
 
-  tabs: ['queue', 'investigations'],
-  activeTab: 'queue',
+  tabs: isPinnedTab(startingTab) ? [...PINNED_TABS] : [...PINNED_TABS, startingTab],
+  activeTab: startingTab,
   investigations: {},
   investigationRootIds: [],
   investigationsNextCursor: null,
@@ -1035,25 +1047,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         : [...cur, id],
     })
   },
-  setActiveTab: (activeTab) => set({ activeTab }),
+  setActiveTab: (tab) => {
+    showTab(tab)
+  },
   closeTab: (tab) => {
     if (isPinnedTab(tab)) return
     const tabs = get().tabs.filter((t) => t !== tab)
-    const activeTab =
-      get().activeTab === tab ? (tabs[tabs.length - 1] ?? 'investigations') : get().activeTab
-    set({ tabs, activeTab })
+    const next = get().activeTab === tab ? (tabs[tabs.length - 1] ?? 'investigations') : null
+    set({ tabs })
+    if (next) showTab(next)
   },
   openInvestigationTab: (id) => {
-    if (isPinnedTab(id)) {
-      set({ activeTab: id })
-      return
-    }
-    const tabs = get().tabs
-    if (tabs.includes(id)) {
-      set({ activeTab: id })
-      return
-    }
-    set({ tabs: [...tabs, id], activeTab: id })
+    showTab(id)
   },
 
   clearError: () => set({ lastError: null, lastNotImplemented: null }),
@@ -1357,10 +1362,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       for (const removedId of removedIds) delete investigationChildrenLoading[removedId]
       const contextQueue = { ...get().contextQueue }
       for (const removedId of removedIds) delete contextQueue[removedId]
+      const current = get().activeTab
       const tabs = get().tabs.filter((tab) => !removed.has(tab))
-      const activeTab = removed.has(get().activeTab)
-        ? (tabs[tabs.length - 1] ?? 'investigations')
-        : get().activeTab
+      const next = removed.has(current) ? (tabs[tabs.length - 1] ?? 'investigations') : null
       set({
         investigations,
         investigationRootIds: get().investigationRootIds.filter((rootId) => !removed.has(rootId)),
@@ -1371,9 +1375,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         ),
         contextQueue,
         tabs,
-        activeTab,
         investigationDeletingId: null,
       })
+      if (next) showTab(next, 'replace')
     } catch (err) {
       if (isNotImplemented(err)) {
         set({ investigationDeletingId: null, lastNotImplemented: errorMessage(err) })
@@ -1497,7 +1501,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         ...bundled,
         tabs: get().tabs.includes(created.id) ? get().tabs : [...get().tabs, created.id],
-        activeTab: created.id,
         investigationLoading: false,
         investigationChildren: children
           ? {
@@ -1530,6 +1533,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           },
         },
       })
+      showTab(created.id)
       return created.id
     } catch (err) {
       set({ investigationLoading: false, lastError: errorMessage(err) })
@@ -2853,9 +2857,23 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 }))
 
+bindWorkspaceLocation((tab) => {
+  useAppStore.setState((state) => {
+    const tabs = isPinnedTab(tab) || state.tabs.includes(tab) ? state.tabs : [...state.tabs, tab]
+    if (tabs === state.tabs && state.activeTab === tab) return state
+    return { tabs, activeTab: tab }
+  })
+})
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('popstate', () => {
+    applyLocation()
+  })
+}
+
 useAppStore.subscribe((state, prev) => {
-  if (state.tabs === prev.tabs && state.activeTab === prev.activeTab) return
-  writeWorkspaceTabs(state.tabs, state.activeTab)
+  if (state.tabs === prev.tabs) return
+  writeWorkspaceTabs(state.tabs)
 })
 
 export { savedViews, issueTemplates, filterFieldLabels } from '../lib/catalog'

@@ -11,7 +11,7 @@ import {
 import { useAppStore } from '../store/appStore'
 import { Button, Chip } from './ui'
 import { clsx } from '../lib/utils'
-import { Eye, EyeOff, Focus, Highlighter, Plus, Trash2 } from 'lucide-react'
+import { Copy, Eye, EyeOff, Focus, Highlighter, Plus, Trash2 } from 'lucide-react'
 
 type StatusFilter = 'all' | 'open' | 'resolved'
 
@@ -445,14 +445,28 @@ function HypothesisCard({
           >
             <span className="block break-words text-xs font-semibold text-fg">{item.statement}</span>
           </button>
-          <LayerToggles
-            visible={visible}
-            highlighted={highlighted}
-            isSolo={isSolo}
-            onToggleVisible={onToggleVisible}
-            onToggleHighlight={onToggleHighlight}
-            onToggleSolo={onToggleSolo}
-          />
+          <div className="flex shrink-0 items-start gap-0.5">
+            <button
+              type="button"
+              className="mt-0.5 rounded p-0.5 text-fg-dim hover:text-fg"
+              title="Скопировать ID"
+              aria-label="Скопировать ID"
+              onClick={(event) => {
+                event.stopPropagation()
+                void navigator.clipboard.writeText(item.id)
+              }}
+            >
+              <Copy className="h-3.5 w-3.5" />
+            </button>
+            <LayerToggles
+              visible={visible}
+              highlighted={highlighted}
+              isSolo={isSolo}
+              onToggleVisible={onToggleVisible}
+              onToggleHighlight={onToggleHighlight}
+              onToggleSolo={onToggleSolo}
+            />
+          </div>
         </div>
         <button
           type="button"
