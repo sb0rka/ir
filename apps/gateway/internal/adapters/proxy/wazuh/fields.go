@@ -1,6 +1,15 @@
 package wazuh
 
-import "strings"
+import (
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// extraFieldName is a stored field that is not in the closed table. It is
+// filtered as a keyword. full_log is excluded: the prepared indexes store it
+// with index:false, and a query on it fails in OpenSearch.
+var extraFieldName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$`)
 
 type fieldType string
 
@@ -10,6 +19,7 @@ const (
 	fieldLong    fieldType = "long"
 	fieldDate    fieldType = "date"
 	fieldIP      fieldType = "ip"
+	fieldBoolean fieldType = "boolean"
 )
 
 // fieldSpec is one closed-catalog field. Query fields can be filtered. Attr is
@@ -69,6 +79,16 @@ func textField(path string, attr int) fieldSpec {
 	return fieldSpec{Name: path, Path: path, Type: fieldText, Query: true, Attr: attr, Windows: true}
 }
 
+// queryText matches either a keyword mapping or a text field with a .keyword
+// subfield. AI-ADS mapped several alert arrays that way.
+func queryText(path string) fieldSpec {
+	return fieldSpec{Name: path, Path: path, Type: fieldText, Query: true}
+}
+
+func boolField(path string) fieldSpec {
+	return fieldSpec{Name: path, Path: path, Type: fieldBoolean, Query: true}
+}
+
 func numberField(path, mode string, windows bool) fieldSpec {
 	return fieldSpec{Name: path, Path: path, Type: fieldLong, Query: true, Number: mode, Windows: windows}
 }
@@ -88,12 +108,21 @@ var fieldRegistry = []fieldSpec{
 	{Name: "timestamp", Path: "timestamp", Type: fieldDate, Query: true},
 	{Name: "@timestamp", Path: "@timestamp", Type: fieldDate, Query: true},
 	kw("id", false, 0),
+	kw("source_data_id", false, 64),
+	kw("source_dataset", false, 64),
+	kw("source_scenario", false, 64),
 
 	kw("rule.id", false, 256),
 	numberField("rule.level", "level", false),
 	listField("rule.groups"),
 	kw("rule.description", false, 0),
 	numberField("rule.firedtimes", "count", false),
+	queryText("rule.gdpr"),
+	queryText("rule.gpg13"),
+	queryText("rule.nist_800_53"),
+	queryText("rule.pci_dss"),
+	queryText("rule.tsc"),
+	boolField("rule.mail"),
 	listField("rule.mitre.id"),
 	listField("rule.mitre.tactic"),
 	listField("rule.mitre.technique"),
@@ -105,6 +134,10 @@ var fieldRegistry = []fieldSpec{
 	kw("manager.name", false, 256),
 	kw("decoder.name", false, 256),
 	kw("location", false, 256),
+	kw("input.type", false, 32),
+	kw("predecoder.hostname", true, 256),
+	queryText("predecoder.program_name"),
+	queryText("predecoder.timestamp"),
 
 	{Name: "data.srcip", Path: "data.srcip", Type: fieldKeyword, Query: true},
 	{Name: "data.dstip", Path: "data.dstip", Type: fieldKeyword, Query: true},
@@ -119,6 +152,7 @@ var fieldRegistry = []fieldSpec{
 	{Name: "data.system_name", Path: "data.system_name", Type: fieldKeyword, CaseInsensitive: true, Query: true, Attr: 256},
 	kw("event.kind", false, 32),
 	kw("event.name", false, 64),
+	numberField("event.id", "id", false),
 	kw("process.name", true, 256),
 	numberField("process.pid", "id", false),
 	numberField("process.parent_pid", "id", false),
@@ -130,7 +164,26 @@ var fieldRegistry = []fieldSpec{
 	kw("network.destination_ip", false, 64),
 	numberField("network.destination_port", "id", false),
 	kw("network.family", false, 32),
-	kw("network.unix_path", false, 256),
+	kw("network.unix_path", false, 1024),
+	numberField("network.flow_info", "id", false),
+	numberField("network.scope_id", "id", false),
+	numberField("syscall.args_count", "id", false),
+	numberField("syscall.return_value", "id", false),
+	kw("syscall.args.name", false, 64),
+	kw("syscall.args.type", false, 64),
+	kw("syscall.args.value", false, 1024),
+	kw("dns.query_names", false, 1024),
+	kw("dns.query_class", false, 32),
+	kw("dns.query_type", false, 32),
+	kw("dns.answers", false, 1024),
+	numberField("dns.answer_ttl", "id", false),
+	numberField("dns.answer_count", "id", false),
+	numberField("dns.response_code", "id", false),
+	numberField("dns.opcode", "id", false),
+	kw("dns.sensor_id", false, 256),
+	kw("source.batch_id", false, 64),
+	kw("source.origin", false, 32),
+	kw("source.wrapper_time", false, 32),
 	kw("data.integration", false, 256),
 	projectOnly("data.title"),
 	projectOnly("data.file"),
@@ -183,6 +236,12 @@ var fieldRegistry = []fieldSpec{
 	win("data.win.eventdata.targetDomainName", true, 1024),
 	win("data.win.eventdata.targetUserSid", true, 1024),
 	win("data.win.eventdata.userID", true, 1024),
+	win("data.win.eventdata.accountType", false, 1024),
+	win("data.win.eventdata.domain", true, 1024),
+	win("data.win.eventdata.ruleName", false, 1024),
+	win("data.win.eventdata.utcTime", false, 1024),
+	win("data.win.eventdata.grantedAccess", false, 1024),
+	win("data.win.eventdata.sourceThreadId", false, 1024),
 	win("data.win.eventdata.sourceIp", false, 1024),
 	win("data.win.eventdata.destinationIp", false, 1024),
 	win("data.win.eventdata.sourcePort", false, 1024),
@@ -216,6 +275,35 @@ var fieldRegistry = []fieldSpec{
 	numberField("normalized.targetProcessId", "id", true),
 	numberField("normalized.newProcessId", "id", true),
 	numberField("normalized.executionProcessId", "id", true),
+
+	kw("otrf.dataset", false, 256),
+	kw("otrf.utc_offset", false, 16),
+	kw("otrf.timestamp_source", false, 64),
+	kw("otrf.original.channel", false, 1024),
+	kw("otrf.original.keywords", false, 64),
+	kw("otrf.nxlog.host", false, 1024),
+	numberField("otrf.nxlog.port", "id", false),
+	kw("otrf.nxlog.tags", false, 64),
+	kw("otrf.nxlog.version", false, 16),
+	kw("otrf.nxlog.sourceModuleName", false, 64),
+	kw("otrf.nxlog.sourceModuleType", false, 64),
+	kw("otrf.nxlog.severity", false, 16),
+	numberField("otrf.nxlog.severityValue", "id", false),
+	kw("otrf.nxlog.eventReceivedTime", false, 40),
+	kw("otrf.timestamps.@timestamp", false, 64),
+	kw("otrf.timestamps.EventReceivedTime", false, 64),
+	kw("otrf.timestamps.EventTime", false, 64),
+	kw("otrf.timestamps.UtcTime", false, 64),
+	kw("otrf.timestamps.CreationUtcTime", false, 64),
+	kw("otrf.timestamps.PreviousCreationUtcTime", false, 64),
+	kw("otrf.timestamps.ProcessCreationTime", false, 64),
+	kw("otrf.timestamps.ClientCreationTime", false, 64),
+	kw("otrf.timestamps.DeviceTime", false, 64),
+	kw("otrf.timestamps.NewTime", false, 64),
+	kw("otrf.timestamps.OldTime", false, 64),
+	kw("otrf.timestamps.PreviousTime", false, 64),
+	kw("otrf.timestamps.StartTime", false, 64),
+	kw("otrf.timestamps.StopTime", false, 64),
 
 	{Name: "syscheck.path", Path: "syscheck.path", Type: fieldKeyword, Query: true, Attr: 256, Group: "syscheck"},
 	{Name: "syscheck.event", Path: "syscheck.event", Type: fieldKeyword, Query: true, Attr: 256, Group: "syscheck"},
@@ -284,8 +372,41 @@ var fieldRegistry = []fieldSpec{
 }
 
 func lookupField(name string) (fieldSpec, bool) {
-	spec, ok := fieldCatalog[strings.TrimSpace(name)]
-	return spec, ok
+	name = strings.TrimSpace(name)
+	if spec, ok := resolveField(name); ok {
+		return spec, true
+	}
+	// The card numbers object-array elements (syscall.args.0.value). The index
+	// stores the object itself, so the filter uses syscall.args.value.
+	folded := stripIndexSegments(name)
+	if folded != name {
+		if spec, ok := resolveField(folded); ok {
+			return spec, true
+		}
+	}
+	return fieldSpec{}, false
+}
+
+func resolveField(name string) (fieldSpec, bool) {
+	if spec, ok := fieldCatalog[name]; ok {
+		return spec, true
+	}
+	if name == "full_log" || !extraFieldName.MatchString(name) || len(name) > 128 {
+		return fieldSpec{}, false
+	}
+	return fieldSpec{Name: name, Path: name, Type: fieldKeyword, Query: true}, true
+}
+
+func stripIndexSegments(name string) string {
+	parts := strings.Split(name, ".")
+	kept := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if _, err := strconv.Atoi(part); err == nil {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	return strings.Join(kept, ".")
 }
 
 func (spec fieldSpec) sortable() bool  { return spec.Type != fieldText }

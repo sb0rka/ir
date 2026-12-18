@@ -144,13 +144,10 @@ func (provider *Provider) SearchEvents(ctx context.Context, access capability.Ac
 	if err != nil {
 		return page, err
 	}
-	includes := append([]string(nil), sourceIncludes...)
 	for _, field := range request.Columns {
-		spec, ok := lookupField(field)
-		if !ok {
+		if _, ok := lookupField(field); !ok {
 			return page, sourceRequestError("invalid_source_request", "columns contains an unsupported field")
 		}
-		includes = append(includes, spec.Path)
 	}
 	cursor := providerCursor{Version: 2, Scope: scopeBinding(scope)}
 	if request.Cursor != "" {
@@ -180,7 +177,7 @@ func (provider *Provider) SearchEvents(ctx context.Context, access capability.Ac
 	if err != nil {
 		return page, err
 	}
-	response, err := provider.client.search(ctx, access, searchRequest{Size: request.Limit + 1, TrackTotalHits: cursor.Total == nil, PIT: &pointInTime{ID: cursor.PIT, KeepAlive: pitKeepAlive}, Query: query, Sort: sort, SearchAfter: cursor.Sort, Source: sourceFilter{Includes: includes}}, scope)
+	response, err := provider.client.search(ctx, access, searchRequest{Size: request.Limit + 1, TrackTotalHits: cursor.Total == nil, PIT: &pointInTime{ID: cursor.PIT, KeepAlive: pitKeepAlive}, Query: query, Sort: sort, SearchAfter: cursor.Sort}, scope)
 	if err != nil {
 		return page, err
 	}
@@ -310,7 +307,7 @@ func (provider *Provider) Probe(ctx context.Context, access capability.Access) (
 	var last error
 	degraded := false
 	for _, scope := range scopes {
-		response, err := provider.client.search(ctx, access, searchRequest{Size: 0, Source: sourceFilter{Includes: []string{"id"}}, Query: map[string]any{"match_all": map[string]any{}}}, scope)
+		response, err := provider.client.search(ctx, access, searchRequest{Size: 0, Source: &sourceFilter{Includes: []string{"id"}}, Query: map[string]any{"match_all": map[string]any{}}}, scope)
 		if err != nil {
 			last = err
 			continue
@@ -334,9 +331,8 @@ func (provider *Provider) ResolveContext(ctx context.Context, access capability.
 		return page, err
 	}
 	type documentRef struct {
-		Index  string   `json:"_index"`
-		ID     string   `json:"_id"`
-		Source []string `json:"_source"`
+		Index string `json:"_index"`
+		ID    string `json:"_id"`
 	}
 	docs := []documentRef{}
 	wanted := map[string]bool{}
@@ -349,7 +345,7 @@ func (provider *Provider) ResolveContext(ctx context.Context, access capability.
 			return page, err
 		}
 		wanted[id] = true
-		docs = append(docs, documentRef{index, doc, sourceIncludes})
+		docs = append(docs, documentRef{index, doc})
 	}
 	entities := []domain.EntityRef{}
 	for _, id := range request.EntityIDs {
@@ -432,7 +428,7 @@ func (provider *Provider) ResolveContext(ctx context.Context, access capability.
 			if err != nil {
 				return page, err
 			}
-			response, err := provider.client.search(ctx, access, searchRequest{Size: 1, Query: query, Sort: sort, Source: sourceFilter{Includes: sourceIncludes}}, scope)
+			response, err := provider.client.search(ctx, access, searchRequest{Size: 1, Query: query, Sort: sort}, scope)
 			if err != nil {
 				searchErr = err
 				continue

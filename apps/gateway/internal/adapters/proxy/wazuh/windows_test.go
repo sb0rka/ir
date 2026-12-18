@@ -67,8 +67,8 @@ func TestSysmonProcessCreate(t *testing.T) {
 	if mapped.Event.Attributes["data.win.eventdata.commandLine"] != "cmd.exe /c whoami" {
 		t.Fatalf("command line = %#v", mapped.Event.Attributes["data.win.eventdata.commandLine"])
 	}
-	if mapped.Event.Attributes["normalized.processId"] != int64(8524) {
-		t.Fatalf("normalized pid = %#v", mapped.Event.Attributes["normalized.processId"])
+	if _, ok := mapped.Event.Attributes["normalized.processId"]; ok {
+		t.Fatal("normalized pid repeated eventdata.processId")
 	}
 	if mapped.Event.Attributes["data.win.system.processID"] != "3484" || mapped.Event.Attributes["data.win.eventdata.processId"] != "8524" {
 		t.Fatal("logging pid and payload pid were merged")
@@ -154,11 +154,92 @@ func TestSecurityProcessCreateAndPowerShell(t *testing.T) {
 	if script.Event.Type != "script.execution" || script.Event.Attributes["data.win.eventdata.scriptBlockText"] != "Get-Process" {
 		t.Fatalf("4104 = %s %#v", script.Event.Type, script.Event.Attributes["data.win.eventdata.scriptBlockText"])
 	}
-	if _, ok := script.Event.Attributes["full_log"]; ok {
-		t.Fatal("full_log was projected")
+	stored := mustMapJSON(t, `{
+		"timestamp":"2021-05-16T17:13:14Z",
+		"source_data_id":"931c73b1221840579f5256214508fa0a",
+		"source_dataset":"beth",
+		"full_log":"original line",
+		"syscall":{"args":[{"name":"pathname","type":"char*","value":"/etc/passwd"}]},
+		"dns":{"query_type":["A"],"answer_ttl":[17]}
+	}`)
+	if stored.Event.Attributes["source_data_id"] != "931c73b1221840579f5256214508fa0a" || stored.Event.Attributes["source_dataset"] != "beth" {
+		t.Fatalf("stored identity = %#v", stored.Event.Attributes["source_data_id"])
 	}
-	if _, ok := script.Event.Attributes["otrf.dataset"]; ok {
-		t.Fatal("dataset metadata was projected")
+	if _, ok := stored.Event.Attributes["full_log"]; ok {
+		t.Fatal("full_log repeated the stored fields")
+	}
+	if _, ok := stored.Event.Attributes["syscall.args"]; ok {
+		t.Fatal("object array was repeated as JSON")
+	}
+	if _, ok := stored.Event.Attributes["dns.query_type.0"]; ok {
+		t.Fatal("scalar array was repeated by index")
+	}
+	if stored.Event.Attributes["syscall.args.0.value"] != "/etc/passwd" || stored.Event.Attributes["dns.query_type"] != `["A"]` || stored.Event.Attributes["dns.answer_ttl"] != "[17]" {
+		t.Fatalf("stored payload = %#v", stored.Event.Attributes)
+	}
+}
+
+func TestEchoedCopiesStayOffTheCard(t *testing.T) {
+	beth := mustMapJSON(t, `{
+		"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"source_data_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"timestamp":"2021-05-16T22:19:29.624533Z",
+		"@timestamp":"2021-05-16T22:19:29.624533Z",
+		"host":{"name":"ip-10-100-1-105"},
+		"data":{"system_name":"ip-10-100-1-105"},
+		"source":{"batch_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+		"event":{"kind":"process","name":"openat"},
+		"process":{"name":"systemd-journal"},
+		"file":{"path":"/etc/passwd"},
+		"syscall":{"args":[{"name":"pathname","value":"/etc/passwd"}]}
+	}`)
+	for _, key := range []string{"id", "@timestamp", "data.system_name", "source.batch_id", "file.path"} {
+		if _, ok := beth.Event.Attributes[key]; ok {
+			t.Fatalf("beth card kept %s", key)
+		}
+	}
+	if beth.Event.Attributes["source_data_id"] == nil || beth.Event.Attributes["host.name"] == nil {
+		t.Fatal("beth identity or host was removed")
+	}
+
+	alert := mustMapJSON(t, `{
+		"id":"1686059580.4999186",
+		"source_data_id":"6852df1a-ceb6-5167-a8df-143950db01a2",
+		"timestamp":"2022-01-24T23:39:08.000000Z",
+		"@timestamp":"2022-01-24T23:39:08.000000Z",
+		"rule":{"description":"ClamAV database update","groups":["clamd","freshclam"],"level":3},
+		"full_log":"Jan 24 23:39:08 mail freshclam"
+	}`)
+	if alert.Event.Title != "ClamAV database update" {
+		t.Fatalf("title = %s", alert.Event.Title)
+	}
+	for _, key := range []string{"@timestamp", "rule.description", "full_log", "rule.groups.0"} {
+		if _, ok := alert.Event.Attributes[key]; ok {
+			t.Fatalf("alert card kept %s", key)
+		}
+	}
+	if alert.Event.Attributes["id"] != "1686059580.4999186" || alert.Event.Attributes["source_data_id"] == nil || alert.Event.Attributes["rule.groups"] == nil {
+		t.Fatalf("alert identity = %#v", alert.Event.Attributes)
+	}
+
+	apt := mustMapJSON(t, `{
+		"timestamp":"2020-05-02T03:28:17.28Z",
+		"@timestamp":"2020-05-02T03:28:20.167Z",
+		"data":{"win":{"system":{"channel":"Microsoft-Windows-Sysmon/Operational","message":"Process accessed","processID":3496},
+			"eventdata":{"sourceProcessGUID":"{6bbf237a-cafb-5eac-1000-000000000400}","processId":"900","utcTime":"2020-05-02 03:28:17.280"}}},
+		"normalized":{"sourceProcessGuid":"{6bbf237a-cafb-5eac-1000-000000000400}","processId":900,"executionProcessId":3496},
+		"otrf":{"original":{"channel":"Microsoft-Windows-Sysmon/Operational"},"timestamps":{"@timestamp":"2020-05-02T03:28:20.167Z","UtcTime":"2020-05-02 03:28:17.280","EventTime":"2020-05-01 23:28:17"}}
+	}`)
+	if _, ok := apt.Event.Attributes["@timestamp"]; !ok {
+		t.Fatal("different @timestamp was hidden")
+	}
+	for _, key := range []string{"normalized.sourceProcessGuid", "normalized.processId", "normalized.executionProcessId", "data.win.system.message", "otrf.original.channel", "otrf.timestamps.@timestamp", "otrf.timestamps.UtcTime"} {
+		if _, ok := apt.Event.Attributes[key]; ok {
+			t.Fatalf("apt card kept %s", key)
+		}
+	}
+	if apt.Event.Attributes["otrf.timestamps.EventTime"] != "2020-05-01 23:28:17" {
+		t.Fatal("distinct collector time was hidden")
 	}
 }
 
@@ -266,8 +347,65 @@ func TestWindowsFieldQueries(t *testing.T) {
 	if pid["term"].(map[string]any)["normalized.processId"].(map[string]any)["value"] != int64(8524) {
 		t.Fatalf("numeric pid query = %#v", pid)
 	}
-	if _, err := dqlToQuery(`otrf.dataset:apt29`); err == nil {
-		t.Fatal("dataset field was accepted")
+	eventID, err := dqlToQuery(`event.id:1003`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eventID["term"].(map[string]any)["event.id"].(map[string]any)["value"] != int64(1003) {
+		t.Fatalf("event id query = %#v", eventID)
+	}
+	dataset, err := dqlToQuery(`otrf.dataset:"otrf:security-datasets:apt29-day1-manual"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dataset["term"].(map[string]any)["otrf.dataset"].(map[string]any)["value"] != "otrf:security-datasets:apt29-day1-manual" {
+		t.Fatalf("dataset query = %#v", dataset)
+	}
+	joinKey, err := dqlToQuery(`source_data_id:6852df1a-ceb6-5167-a8df-143950db01a2`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joinKey["term"].(map[string]any)["source_data_id"].(map[string]any)["value"] != "6852df1a-ceb6-5167-a8df-143950db01a2" {
+		t.Fatalf("source_data_id query = %#v", joinKey)
+	}
+	returned, err := dqlToQuery(`syscall.return_value:-2`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if returned["term"].(map[string]any)["syscall.return_value"].(map[string]any)["value"] != int64(-2) {
+		t.Fatalf("return value query = %#v", returned)
+	}
+	gdpr, err := dqlToQuery(`rule.gdpr:IV_35.7.d`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ = json.Marshal(gdpr)
+	if !strings.Contains(string(encoded), "rule.gdpr.keyword") {
+		t.Fatalf("compliance query misses the keyword subfield: %s", encoded)
+	}
+	mail, err := dqlToQuery(`rule.mail:false`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mail["term"].(map[string]any)["rule.mail"].(map[string]any)["value"] != false {
+		t.Fatalf("mail query = %#v", mail)
+	}
+	access, err := dqlToQuery(`data.win.eventdata.signatureStatus:Valid`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if access["term"].(map[string]any)["data.win.eventdata.signatureStatus"].(map[string]any)["value"] != "Valid" {
+		t.Fatalf("unlisted eventdata query = %#v", access)
+	}
+	if _, err := dqlToQuery(`full_log:clamav`); err == nil {
+		t.Fatal("full_log was accepted")
+	}
+	argument, err := dqlToQuery(`syscall.args.0.value:"/etc/passwd"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if argument["term"].(map[string]any)["syscall.args.value"].(map[string]any)["value"] != "/etc/passwd" {
+		t.Fatalf("indexed argument query = %#v", argument)
 	}
 	if _, err := sortClauses([]capability.EventSort{{Field: "data.win.eventdata.commandLine", Direction: "asc"}}, "_id"); err == nil {
 		t.Fatal("text field was sortable")
@@ -301,14 +439,17 @@ func TestWindowsFieldQueries(t *testing.T) {
 	if !seen["normalized.processGuid"].Sort || !seen["normalized.processId"].Sort {
 		t.Fatal("process identifiers were not sortable")
 	}
-	for _, forbidden := range []string{"otrf.dataset", "full_log"} {
-		if _, ok := seen[forbidden]; ok {
-			t.Fatalf("%s is exposed", forbidden)
+	for _, name := range []string{"otrf.dataset", "source_data_id", "syscall.return_value", "rule.gdpr"} {
+		if _, ok := seen[name]; !ok {
+			t.Fatalf("field %s is not described", name)
 		}
-		for _, path := range sourceIncludes {
-			if path == forbidden || strings.HasPrefix(path, "otrf.") {
-				t.Fatalf("projection includes %s", path)
-			}
+	}
+	if _, ok := seen["full_log"]; ok {
+		t.Fatal("full_log is exposed")
+	}
+	for _, path := range sourceIncludes {
+		if path == "full_log" {
+			t.Fatal("projection includes full_log")
 		}
 	}
 	fields, err := entityFields("process", "{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}")

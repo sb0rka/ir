@@ -70,6 +70,7 @@ func mapHit(index, documentID string, doc document, fetchedAt time.Time) (mapped
 	windows := windowsContextActive(groups, doc)
 	attrs := map[string]any{}
 	putRegisteredAttributes(attrs, doc, groups, windows)
+	addStoredFields(attrs, doc)
 	if hasGroup(groups, "audit_command") || hasGroup(groups, "sudo") || doc.str("data.audit.command") != "" {
 		if command := doc.str("data.command"); command != "" {
 			putAttr(attrs, "data.audit.command", basename(command))
@@ -89,6 +90,7 @@ func mapHit(index, documentID string, doc document, fetchedAt time.Time) (mapped
 		relationIdx: map[string]struct{}{},
 	}
 	addFamilyContext(builder, doc, groups)
+	suppressEchoedFields(attrs, title)
 
 	event := domain.Event{
 		Type:       eventType,

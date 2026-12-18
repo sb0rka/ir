@@ -21,6 +21,10 @@ func (provider *Provider) EventQueryDescription() capability.EventQueryDescripti
 			}
 			ops = []string{"=", "!=", ">", ">=", "<", "<=", "in", "is_null", "is_not_null"}
 		}
+		if spec.Type == fieldBoolean {
+			kind = "boolean"
+			ops = []string{"=", "!=", "is_null", "is_not_null"}
+		}
 		result.Fields = append(result.Fields, capability.EventField{Name: name, Type: kind, Operators: ops, Column: true, Sort: spec.sortable(), Group: spec.groupable()})
 	}
 	sort.Slice(result.Fields, func(i, j int) bool { return result.Fields[i].Name < result.Fields[j].Name })

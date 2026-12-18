@@ -411,6 +411,16 @@ func termsQuery(spec fieldSpec, values []string) (map[string]any, error) {
 		}
 		return map[string]any{"bool": map[string]any{"should": should, "minimum_should_match": 1}}, nil
 	}
+	if spec.Type == fieldBoolean || spec.Type == fieldLong {
+		coerced := make([]any, 0, len(values))
+		for _, value := range values {
+			if !validFieldLiteral(spec, value) {
+				return nil, &RequestError{Operation: "event search", Message: "filter value must match the field type; dates must be absolute"}
+			}
+			coerced = append(coerced, coerceRangeValue(spec, value))
+		}
+		return map[string]any{"terms": map[string]any{spec.Path: coerced}}, nil
+	}
 	query := map[string]any{"terms": map[string]any{spec.Path: values}}
 	return query, nil
 }
@@ -420,6 +430,9 @@ func coerceRangeValue(spec fieldSpec, raw string) any {
 		if number, err := strconv.ParseInt(raw, 10, 64); err == nil {
 			return number
 		}
+	}
+	if spec.Type == fieldBoolean {
+		return strings.EqualFold(raw, "true")
 	}
 	return raw
 }
