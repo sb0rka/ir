@@ -400,6 +400,13 @@ func TestWindowsFieldQueries(t *testing.T) {
 	if _, err := dqlToQuery(`full_log:clamav`); err == nil {
 		t.Fatal("full_log was accepted")
 	}
+	argument, err := dqlToQuery(`syscall.args.0.value:"/etc/passwd"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if argument["term"].(map[string]any)["syscall.args.value"].(map[string]any)["value"] != "/etc/passwd" {
+		t.Fatalf("indexed argument query = %#v", argument)
+	}
 	if _, err := sortClauses([]capability.EventSort{{Field: "data.win.eventdata.commandLine", Direction: "asc"}}, "_id"); err == nil {
 		t.Fatal("text field was sortable")
 	}

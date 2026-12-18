@@ -2,6 +2,7 @@ package wazuh
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -372,6 +373,21 @@ var fieldRegistry = []fieldSpec{
 
 func lookupField(name string) (fieldSpec, bool) {
 	name = strings.TrimSpace(name)
+	if spec, ok := resolveField(name); ok {
+		return spec, true
+	}
+	// The card numbers object-array elements (syscall.args.0.value). The index
+	// stores the object itself, so the filter uses syscall.args.value.
+	folded := stripIndexSegments(name)
+	if folded != name {
+		if spec, ok := resolveField(folded); ok {
+			return spec, true
+		}
+	}
+	return fieldSpec{}, false
+}
+
+func resolveField(name string) (fieldSpec, bool) {
 	if spec, ok := fieldCatalog[name]; ok {
 		return spec, true
 	}
@@ -379,6 +395,18 @@ func lookupField(name string) (fieldSpec, bool) {
 		return fieldSpec{}, false
 	}
 	return fieldSpec{Name: name, Path: name, Type: fieldKeyword, Query: true}, true
+}
+
+func stripIndexSegments(name string) string {
+	parts := strings.Split(name, ".")
+	kept := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if _, err := strconv.Atoi(part); err == nil {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	return strings.Join(kept, ".")
 }
 
 func (spec fieldSpec) sortable() bool  { return spec.Type != fieldText }
